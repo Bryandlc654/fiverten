@@ -3,6 +3,8 @@ const apiProxyTarget = (process.env.API_PROXY_TARGET ?? '').replace(/\/+$/, '');
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  // En AWS (Docker) se compila con NEXT_OUTPUT=standalone; en Render sigue con next start.
+  ...(process.env.NEXT_OUTPUT === 'standalone' ? { output: 'standalone' } : {}),
   poweredByHeader: false,
   compress: true,
   outputFileTracingRoot: process.cwd(),
