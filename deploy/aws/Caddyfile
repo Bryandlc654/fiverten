@@ -1,0 +1,35 @@
+{
+	# Sin email: Let's Encrypt funciona igual (no avisa de caducidades, Caddy renueva solo).
+	servers {
+		trusted_proxies static private_ranges
+	}
+}
+
+www.fiverten.com {
+	redir https://fiverten.com{uri} permanent
+}
+
+fiverten.com {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		Referrer-Policy strict-origin-when-cross-origin
+		-Server
+	}
+
+	# La API va directa (un solo salto de proxy: la API usa trust proxy = 1
+	# para el limite de peticiones por IP). El resto, a Next.js.
+	handle /api/* {
+		reverse_proxy api:4000
+	}
+	handle {
+		reverse_proxy web:3000
+	}
+
+	log {
+		output stdout
+		format console
+	}
+}

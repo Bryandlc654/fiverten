@@ -1,0 +1,371 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: >-
+  FIVERTEN production on AWS (eu-west-3). One Lightsail server running Docker Compose
+  (Postgres 16, NestJS API, Next.js web, Caddy with automatic HTTPS), a static IP,
+  the Route 53 public zone for fiverten.com, a private S3 bucket behind CloudFront for
+  public images, a private S3 bucket for daily database backups, an SES identity with
+  DKIM for transactional mail, and least-privilege IAM users for the app and backups.
+  Access keys are NOT created here; they are created with the CLI and written straight
+  to the server so that no secret appears in the template, outputs or stack events.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+  com.aws.cloudformation.Context:
+    why: >-
+      Same model as the other Grupo Alko sites (one Lightsail server per site with Docker),
+      chosen by the owner on 2026-12-01 over ECS + RDS for cost. Lightsail cannot use IAM
+      instance profiles, so the server authenticates with IAM user access keys.
+    must:
+      - Never expose Postgres (5432) on the Lightsail firewall.
+      - Keep SSH restricted to AdminCidr.
+      - Changing the registrar nameservers to this zone is a manual step done after the site works.
+
+Parameters:
+  DomainName:
+    Type: String
+    Default: fiverten.com
+  BundleId:
+    Type: String
+    Default: small_3_0
+    AllowedValues: [small_3_0, medium_3_0]
+    Description: small_3_0 = 2 GB / 12 USD, medium_3_0 = 4 GB / 24 USD
+  KeyPairName:
+    Type: String
+    Description: Lightsail key pair imported beforehand (eu-west-3)
+  AdminCidr:
+    Type: String
+    Description: CIDR allowed to SSH (for example 203.0.113.10/32)
+    AllowedPattern: ^\d{1,3}(\.\d{1,3}){3}/\d{1,2}$
+  BackupRetentionDays:
+    Type: Number
+    Default: 35
+
+Resources:
+  # ---------------------------------------------------------------- DNS
+  HostedZone:
+    Type: AWS::Route53::HostedZone
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Ref DomainName
+      HostedZoneConfig:
+        Comment: FIVERTEN - managed by CloudFormation
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The domain is registered in this account; its nameservers point to Wix (no site, no mail) until switched.
+        must: [Retained on stack deletion so DNS keeps resolving.]
+
+  # ---------------------------------------------------------------- Server
+  Server:
+    Type: AWS::Lightsail::Instance
+    Properties:
+      InstanceName: !Sub ${AWS::StackName}-server
+      BlueprintId: ubuntu_24_04
+      BundleId: !Ref BundleId
+      AvailabilityZone: !Sub ${AWS::Region}a
+      KeyPairName: !Ref KeyPairName
+      Networking:
+        Ports:
+          - { FromPort: 22, ToPort: 22, Protocol: tcp, Cidrs: [!Ref AdminCidr] }
+          - { FromPort: 80, ToPort: 80, Protocol: tcp, Cidrs: [0.0.0.0/0], Ipv6Cidrs: ["::/0"] }
+          - { FromPort: 443, ToPort: 443, Protocol: tcp, Cidrs: [0.0.0.0/0], Ipv6Cidrs: ["::/0"] }
+          - { FromPort: 443, ToPort: 443, Protocol: udp, Cidrs: [0.0.0.0/0], Ipv6Cidrs: ["::/0"] }
+      UserData: |
+        #!/bin/bash
+        set -eux
+        export DEBIAN_FRONTEND=noninteractive
+        timedatectl set-timezone Europe/Madrid
+        fallocate -l 2G /swapfile && chmod 600 /swapfile && mkswap /swapfile && swapon /swapfile
+        echo '/swapfile none swap sw 0 0' >> /etc/fstab
+        echo 'vm.swappiness=10' > /etc/sysctl.d/99-swap.conf && sysctl -p /etc/sysctl.d/99-swap.conf
+        apt-get update
+        apt-get -y upgrade
+        apt-get -y install ca-certificates curl gnupg unattended-upgrades fail2ban
+        snap install aws-cli --classic
+        install -m 0755 -d /etc/apt/keyrings
+        curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+        echo "deb [arch=$(dpkg --print-architecture) signed-by=/etc/apt/keyrings/docker.asc] https://download.docker.com/linux/ubuntu noble stable" > /etc/apt/sources.list.d/docker.list
+        apt-get update
+        apt-get -y install docker-ce docker-ce-cli containerd.io docker-compose-plugin
+        usermod -aG docker ubuntu
+        cat > /etc/docker/daemon.json <<'EOF'
+        { "log-driver": "json-file", "log-opts": { "max-size": "10m", "max-file": "5" } }
+        EOF
+        systemctl restart docker
+        install -d -m 0750 -o ubuntu -g ubuntu /opt/fiverten /opt/fiverten/backups
+        touch /var/lib/cloud/instance/fiverten-ready
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Runs the whole app with Docker Compose; 2 GB swap gives headroom on the 2 GB bundle.
+        must: [Do not open 5432, 4000 or 3000; Caddy on 80/443 is the only public entry.]
+
+  StaticIp:
+    Type: AWS::Lightsail::StaticIp
+    Properties:
+      StaticIpName: !Sub ${AWS::StackName}-ip
+      AttachedTo: !Ref Server
+
+  ApexRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Ref DomainName
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!GetAtt StaticIp.IpAddress]
+
+  WwwRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Sub www.${DomainName}
+      Type: A
+      TTL: "300"
+      ResourceRecords: [!GetAtt StaticIp.IpAddress]
+
+  CaaRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Ref DomainName
+      Type: CAA
+      TTL: "3600"
+      ResourceRecords:
+        - '0 issue "letsencrypt.org"'
+        - '0 issue "amazon.com"'
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Caddy obtains certificates from Let's Encrypt; amazon.com kept for a future ACM certificate.
+
+  # ---------------------------------------------------------------- Images
+  MediaBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-old-versions
+            Status: Enabled
+            NoncurrentVersionExpiration: { NoncurrentDays: 30 }
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Company logos and cover images (backend media.service, R2_* variables pointed at S3). Served only through CloudFront.
+        must: [Stays private; public reads go through CloudFront OAC.]
+
+  MediaOac:
+    Type: AWS::CloudFront::OriginAccessControl
+    Properties:
+      OriginAccessControlConfig:
+        Name: !Sub ${AWS::StackName}-media-oac
+        OriginAccessControlOriginType: s3
+        SigningBehavior: always
+        SigningProtocol: sigv4
+
+  MediaCdn:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        Comment: FIVERTEN public images
+        HttpVersion: http2and3
+        PriceClass: PriceClass_100
+        Origins:
+          - Id: media
+            DomainName: !GetAtt MediaBucket.RegionalDomainName
+            OriginAccessControlId: !Ref MediaOac
+            S3OriginConfig: { OriginAccessIdentity: "" }
+        DefaultCacheBehavior:
+          TargetOriginId: media
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          Compress: true
+          CachePolicyId: 658327ea-f89d-4fab-a63d-7e88639e58f6 # Managed-CachingOptimized
+          ResponseHeadersPolicyId: 67f7725c-6f97-4210-82d7-5512b31e9d03 # Managed-SecurityHeadersPolicy
+
+  MediaBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref MediaBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt MediaBucket.Arn, !Sub "${MediaBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+          - Sid: AllowCloudFrontRead
+            Effect: Allow
+            Principal: { Service: cloudfront.amazonaws.com }
+            Action: s3:GetObject
+            Resource: !Sub "${MediaBucket.Arn}/*"
+            Condition:
+              StringEquals:
+                AWS:SourceArn: !Sub arn:${AWS::Partition}:cloudfront::${AWS::AccountId}:distribution/${MediaCdn}
+
+  # ---------------------------------------------------------------- Backups
+  BackupBucket:
+    Type: AWS::S3::Bucket
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      BucketEncryption:
+        ServerSideEncryptionConfiguration:
+          - ServerSideEncryptionByDefault: { SSEAlgorithm: AES256 }
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: true
+        BlockPublicPolicy: true
+        IgnorePublicAcls: true
+        RestrictPublicBuckets: true
+      OwnershipControls:
+        Rules: [{ ObjectOwnership: BucketOwnerEnforced }]
+      VersioningConfiguration: { Status: Enabled }
+      LifecycleConfiguration:
+        Rules:
+          - Id: expire-backups
+            Status: Enabled
+            ExpirationInDays: !Ref BackupRetentionDays
+            NoncurrentVersionExpiration: { NoncurrentDays: 7 }
+            AbortIncompleteMultipartUpload: { DaysAfterInitiation: 2 }
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Daily pg_dump of the production database, kept off the server.
+        must: [The backup user can only write; it cannot delete or overwrite history (versioning).]
+
+  BackupBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref BackupBucket
+      PolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Sid: DenyInsecureTransport
+            Effect: Deny
+            Principal: "*"
+            Action: s3:*
+            Resource: [!GetAtt BackupBucket.Arn, !Sub "${BackupBucket.Arn}/*"]
+            Condition: { Bool: { aws:SecureTransport: "false" } }
+
+  # ---------------------------------------------------------------- Mail
+  MailIdentity:
+    Type: AWS::SES::EmailIdentity
+    Properties:
+      EmailIdentity: !Ref DomainName
+      DkimSigningAttributes: { NextSigningKeyLength: RSA_2048_BIT }
+
+  DkimRecord1:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !GetAtt MailIdentity.DkimDNSTokenName1
+      Type: CNAME
+      TTL: "1800"
+      ResourceRecords: [!GetAtt MailIdentity.DkimDNSTokenValue1]
+  DkimRecord2:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !GetAtt MailIdentity.DkimDNSTokenName2
+      Type: CNAME
+      TTL: "1800"
+      ResourceRecords: [!GetAtt MailIdentity.DkimDNSTokenValue2]
+  DkimRecord3:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !GetAtt MailIdentity.DkimDNSTokenName3
+      Type: CNAME
+      TTL: "1800"
+      ResourceRecords: [!GetAtt MailIdentity.DkimDNSTokenValue3]
+
+  SpfRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Ref DomainName
+      Type: TXT
+      TTL: "3600"
+      ResourceRecords: ['"v=spf1 include:amazonses.com ~all"']
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: The domain has no other mail provider today (no MX at Wix). Add includes here if mailboxes are created later.
+
+  DmarcRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Sub _dmarc.${DomainName}
+      Type: TXT
+      TTL: "3600"
+      ResourceRecords: ['"v=DMARC1; p=none"']
+
+  # ---------------------------------------------------------------- IAM
+  AppUser:
+    Type: AWS::IAM::User
+    Properties:
+      Policies:
+        - PolicyName: media-and-mail
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: MediaObjects
+                Effect: Allow
+                Action: [s3:PutObject, s3:GetObject, s3:DeleteObject]
+                Resource: !Sub "${MediaBucket.Arn}/*"
+              - Sid: SendAsDomain
+                Effect: Allow
+                Action: [ses:SendRawEmail, ses:SendEmail]
+                Resource: "*"
+                Condition:
+                  StringLike:
+                    ses:FromAddress: !Sub "*@${DomainName}"
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Used by the API container for image uploads (S3 API) and by SMTP (SES SMTP password derived from its key).
+
+  BackupUser:
+    Type: AWS::IAM::User
+    Properties:
+      Policies:
+        - PolicyName: write-backups
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Sid: PutBackups
+                Effect: Allow
+                Action: s3:PutObject
+                Resource: !Sub "${BackupBucket.Arn}/postgres/*"
+
+Outputs:
+  StaticIpAddress:
+    Value: !GetAtt StaticIp.IpAddress
+  ServerName:
+    Value: !Ref Server
+  HostedZoneId:
+    Value: !Ref HostedZone
+  NameServers:
+    Value: !Join [",", !GetAtt HostedZone.NameServers]
+  MediaBucketName:
+    Value: !Ref MediaBucket
+  MediaPublicBaseUrl:
+    Value: !Sub https://${MediaCdn.DomainName}
+  BackupBucketName:
+    Value: !Ref BackupBucket
+  AppUserName:
+    Value: !Ref AppUser
+  BackupUserName:
+    Value: !Ref BackupUser
