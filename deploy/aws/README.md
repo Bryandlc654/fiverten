@@ -9,7 +9,7 @@ Infraestructura: `infra/aws/fiverten.yaml` (stack de CloudFormation `fiverten`, 
 | HTTPS | Caddy + Let's Encrypt (automático); `www` redirige a `fiverten.com` |
 | DNS | Zona de Route 53 `fiverten.com` (A, CAA, SPF, DMARC, DKIM) |
 | Imágenes | S3 privado + CloudFront (variables `R2_*` apuntando a S3) |
-| Correo | Amazon SES por SMTP, remitente `no-reply@fiverten.com` |
+| Correo | Amazon SES por SMTP, remitente `no-reply@fiverten.com`, DKIM y MAIL FROM `mail.fiverten.com` (SPF alineado) |
 | Copias | `backup.sh` diario 03:15 → S3 (35 días) + 7 días en el servidor |
 
 SSH: `ssh -i ~/.ssh/fiverten_lightsail ubuntu@<StaticIpAddress>`. Solo se permite
@@ -22,9 +22,10 @@ desde la IP de `AdminCidr`; si cambia tu IP, actualiza el parámetro del stack.
 - `/opt/fiverten/backup.env`: `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`,
   `AWS_DEFAULT_REGION`, `BACKUP_BUCKET` del usuario BackupUser.
 
-Todos con permisos 600. `FILE_ENCRYPTION_KEY` y `MFA_ENCRYPTION_KEY` (o
-`JWT_ACCESS_SECRET`, si esas dos están vacías) deben ser las mismas que en el
-entorno anterior: si cambian, los documentos cifrados y los 2FA dejan de funcionar.
+Todos con permisos 600. `FILE_ENCRYPTION_KEY` y `MFA_ENCRYPTION_KEY` se generaron
+en el servidor el 2026-12-01 y no están en las copias de S3: guárdalas en un gestor
+de contraseñas (`grep ENCRYPTION_KEY /opt/fiverten/api.env`). Si cambian o se pierden,
+los documentos cifrados y los 2FA dejan de funcionar.
 
 ## Desplegar una versión nueva
 

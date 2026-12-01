@@ -266,6 +266,29 @@ Resources:
     Properties:
       EmailIdentity: !Ref DomainName
       DkimSigningAttributes: { NextSigningKeyLength: RSA_2048_BIT }
+      MailFromAttributes:
+        MailFromDomain: !Sub mail.${DomainName}
+        BehaviorOnMxFailure: USE_DEFAULT_VALUE
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Custom MAIL FROM aligns SPF with the From domain (DMARC passes on SPF and DKIM) and keeps bounces under our domain. If its MX fails, SES falls back to amazonses.com instead of rejecting.
+
+  MailFromMxRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Sub mail.${DomainName}
+      Type: MX
+      TTL: "1800"
+      ResourceRecords: [!Sub "10 feedback-smtp.${AWS::Region}.amazonses.com"]
+  MailFromSpfRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZone
+      Name: !Sub mail.${DomainName}
+      Type: TXT
+      TTL: "1800"
+      ResourceRecords: ['"v=spf1 include:amazonses.com ~all"']
 
   DkimRecord1:
     Type: AWS::Route53::RecordSet
