@@ -42,6 +42,7 @@ backend/prisma/*.db-journal
 coverage/
 .nyc_output/
 frontend/test-results/
+frontend/test-results-prod/
 frontend/playwright-report/
 frontend/.playwright/
 
