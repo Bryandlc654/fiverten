@@ -3,6 +3,7 @@ import {
   ORGANIZATION_DESCRIPTION_MAX_LENGTH,
   ORGANIZATION_DESCRIPTION_MAX_MESSAGE,
 } from '../organization.constants';
+import { IsOwnMediaUrl, IsPresentationUrl, IsWebsite } from '../../common/url-rules';
 
 /** Campos que un administrador de la empresa puede editar por si mismo. */
 export class UpdateOrganizationDto {
@@ -21,36 +22,39 @@ export class UpdateOrganizationDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @IsPresentationUrl()
   presentationUrl?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @IsOwnMediaUrl()
   coverUrl?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  legalName?: string;
+  legalName?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(50)
-  taxId?: string;
+  taxId?: string | null;
 
   @IsOptional()
   @IsEmail({}, { message: 'El correo de la empresa no es válido' })
-  email?: string;
+  email?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(50)
-  phone?: string;
+  phone?: string | null;
 
   @IsOptional()
   @IsString()
   @MaxLength(255)
-  website?: string;
+  @IsWebsite()
+  website?: string | null;
 
   @IsOptional()
   @IsString()
@@ -62,7 +66,8 @@ export class UpdateOrganizationDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
-  logoUrl?: string;
+  @IsOwnMediaUrl()
+  logoUrl?: string | null;
 
   @IsOptional()
   @IsBoolean()

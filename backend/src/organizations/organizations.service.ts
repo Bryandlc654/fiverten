@@ -22,6 +22,7 @@ import {
   toMember,
   toOrganizationDetail,
 } from './organizations.mappers';
+import { emptyToNull } from '../common/url-rules';
 
 /**
  * Ámbito empresa (tenant): perfil de la organización y gestión de sus miembros.
@@ -144,7 +145,17 @@ export class OrganizationsService {
   }
 
   async updateMine(orgId: string, actorId: string, dto: UpdateOrganizationDto) {
-    const { slug: rawSlug, ...data } = dto;
+    const { slug: rawSlug, ...rest } = dto;
+    const data = emptyToNull(rest, [
+      'legalName',
+      'taxId',
+      'email',
+      'phone',
+      'website',
+      'logoUrl',
+      'coverUrl',
+      'presentationUrl',
+    ]);
     const slug = rawSlug === undefined ? undefined : slugify(rawSlug);
     if (rawSlug !== undefined && !slug) {
       throw new BadRequestException('La URL pública no puede estar vacía');

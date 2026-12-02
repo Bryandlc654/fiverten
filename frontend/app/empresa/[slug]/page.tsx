@@ -169,11 +169,18 @@ export default function PublicProfilePage() {
   const certifications = verification?.certifications ?? [];
   const activeYears = yearsSince(profile.createdAt);
   const identityVerified = categories.has('identity');
+  const websiteHref = profile.website
+    ? /^https?:\/\//i.test(profile.website)
+      ? profile.website
+      : /^[a-z][a-z0-9+.-]*:/i.test(profile.website)
+        ? null
+        : `https://${profile.website}`
+    : null;
   const contactHref = profile.email
     ? `mailto:${profile.email}`
     : profile.phone
       ? `tel:${profile.phone}`
-      : profile.website || '#resumen';
+      : websiteHref || '#resumen';
 
   const matrix = [
     {
@@ -407,13 +414,9 @@ export default function PublicProfilePage() {
                       <MailIcon className="h-3.5 w-3.5" />
                       Contactar
                     </a>
-                    {profile.website && (
+                    {websiteHref && (
                       <a
-                        href={
-                          profile.website.startsWith('http')
-                            ? profile.website
-                            : `https://${profile.website}`
-                        }
+                        href={websiteHref}
                         target="_blank"
                         rel="noopener noreferrer nofollow"
                         data-fv-event="website_click"
