@@ -163,6 +163,9 @@ export default function PublicProfilePage() {
   const status =
     VERIFICATION_STATUS[verification?.status ?? 'not_verified'] ?? VERIFICATION_STATUS.not_verified;
   const projects = verification?.projects ?? [];
+  // Un proyecto solo se presenta como verificado si FIVERTEN revisó sus evidencias.
+  const allProjectsVerified = projects.length > 0 && projects.every((project) => project.verifiedAt);
+  const projectsLabel = allProjectsVerified ? 'Proyectos verificados' : 'Proyectos';
   const certifications = verification?.certifications ?? [];
   const activeYears = yearsSince(profile.createdAt);
   const identityVerified = categories.has('identity');
@@ -511,7 +514,7 @@ export default function PublicProfilePage() {
               <div className="mb-4 flex items-center justify-between">
                 <div className="flex items-center space-x-2">
                   <FolderIcon className="h-4 w-4 text-slate-700" />
-                  <h3 className="text-base font-bold text-slate-900">Proyectos verificados</h3>
+                  <h3 className="text-base font-bold text-slate-900">{projectsLabel}</h3>
                 </div>
                 <Link
                   href={`/empresa/${slug}/proyectos`}
@@ -534,16 +537,22 @@ export default function PublicProfilePage() {
                       <div className="relative h-28 overflow-hidden bg-slate-100">
                         <Image
                           src={
-                            resolveAssetUrl(profile.coverUrl) ?? profile.coverUrl ?? HERO_FALLBACK
+                            resolveAssetUrl(project.imageUrl) ??
+                            project.imageUrl ??
+                            resolveAssetUrl(profile.coverUrl) ??
+                            profile.coverUrl ??
+                            HERO_FALLBACK
                           }
                           alt={project.name}
                           fill
                           sizes="(max-width: 768px) 100vw, 250px"
                           className="object-cover transition duration-300 group-hover:scale-105"
                         />
-                        <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded bg-white/95 px-1.5 py-0.5 text-[9px] font-bold text-slate-800 shadow-sm backdrop-blur-sm">
-                          <span className="text-emerald-500">✔</span> VERIFICADO
-                        </div>
+                        {project.verifiedAt && (
+                          <div className="absolute bottom-2 left-2 flex items-center gap-1 rounded bg-white/95 px-1.5 py-0.5 text-[9px] font-bold text-slate-800 shadow-sm backdrop-blur-sm">
+                            <span className="text-emerald-500">✔</span> VERIFICADO
+                          </div>
+                        )}
                       </div>
                       <div className="p-3">
                         <h4 className="line-clamp-1 text-xs font-bold leading-snug text-slate-900">
@@ -720,7 +729,7 @@ export default function PublicProfilePage() {
                 />
                 <KeyMetric
                   value={String(projects.length)}
-                  label="Proyectos verificados"
+                  label={projectsLabel}
                   detail="en FIVERTEN"
                   icon="folder"
                 />

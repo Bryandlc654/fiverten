@@ -884,6 +884,7 @@ export class VerificationService {
           clientStatus: project.clientStatus,
           description: project.description,
           url: project.url,
+          imageUrl: project.imageUrl,
           verificationScope: project.verificationScope,
           methodology: project.methodology,
           evidenceTypes: project.evidenceTypes,

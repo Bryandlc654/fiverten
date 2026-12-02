@@ -204,6 +204,7 @@ export interface PublicVerificationProject {
   clientStatus: string;
   description: string | null;
   url: string | null;
+  imageUrl: string | null;
   verificationScope: string | null;
   methodology: string | null;
   verifiedAt: string | null;
