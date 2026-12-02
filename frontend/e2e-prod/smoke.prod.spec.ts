@@ -138,7 +138,7 @@ test.describe('Publico (anonimo)', () => {
       };
     }, PUBLIC_ORG);
     expect(api.health.status).toBe(200);
-    expect(api.health.body).toMatchObject({ status: 'ok', database: 'up', migrations: 28 });
+    expect(api.health.body).toEqual({ status: 'ok', database: 'up' });
     expect(api.me.status).toBe(401);
     expect(api.info.status).toBe(200);
     expect(api.org.status).toBe(200);

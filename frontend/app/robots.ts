@@ -1,6 +1,6 @@
 import type { MetadataRoute } from 'next';
 
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://app-fiverten.onrender.com').replace(
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://fiverten.com').replace(
   /\/+$/,
   '',
 );

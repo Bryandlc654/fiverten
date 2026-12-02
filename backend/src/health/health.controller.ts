@@ -5,40 +5,15 @@ import { PrismaService } from '../prisma/prisma.service';
 export class HealthController {
   constructor(private readonly prisma: PrismaService) {}
 
+  // Respuesta mínima: es pública (la usan Docker y la monitorización) y no
+  // debe revelar nombre de la base de datos, migraciones ni tiempo encendido.
   @Get()
   async check() {
-    let database = 'up';
-    let databaseName: string | null = null;
-    let migrations = 0;
-    let hasPlans = false;
     try {
-      const rows = await this.prisma.$queryRawUnsafe<
-        { name: string; migrations: number; has_plans: boolean }[]
-      >(
-        `SELECT current_database() AS name,
-                (SELECT count(*) FROM "_prisma_migrations"
-                  WHERE finished_at IS NOT NULL AND rolled_back_at IS NULL)::int AS migrations,
-                (to_regclass('public.plans') IS NOT NULL) AS has_plans`,
-      );
-      databaseName = rows[0]?.name ?? null;
-      migrations = rows[0]?.migrations ?? 0;
-      hasPlans = rows[0]?.has_plans ?? false;
+      await this.prisma.$queryRawUnsafe('SELECT 1');
     } catch {
-      database = 'down';
+      throw new ServiceUnavailableException({ status: 'error', database: 'down' });
     }
-
-    if (database === 'down') {
-      throw new ServiceUnavailableException({ status: 'error', database });
-    }
-
-    return {
-      status: 'ok',
-      database,
-      databaseName,
-      migrations,
-      hasPlans,
-      uptime: Math.round(process.uptime()),
-      timestamp: new Date().toISOString(),
-    };
+    return { status: 'ok', database: 'up' };
   }
 }

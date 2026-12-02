@@ -2,6 +2,7 @@
 # Copia diaria de la BD de FIVERTEN a S3. Cron: 15 3 * * * /opt/fiverten/backup.sh
 # Credenciales del usuario BackupUser en /opt/fiverten/backup.env (solo s3:PutObject).
 set -euo pipefail
+umask 077
 cd /opt/fiverten
 set -a; . ./backup.env; set +a
 stamp=$(date +%Y%m%d-%H%M)

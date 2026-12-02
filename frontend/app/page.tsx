@@ -191,7 +191,7 @@ export default function HomePage() {
 
   async function copyEmbed() {
     const snippet =
-      '<iframe src="https://app-fiverten.onrender.com/sello/EMPRESA_ID" title="Verificación FIVERTEN" width="180" height="220" loading="lazy"></iframe>';
+      '<a href="https://fiverten.com/empresa/TU-EMPRESA" target="_blank" rel="noopener"><img src="https://fiverten.com/api/seal/ID-DEL-SELLO.svg" alt="Sello FIVERTEN" width="300" height="104"></a>';
     try {
       await navigator.clipboard.writeText(snippet);
       setCopied(true);

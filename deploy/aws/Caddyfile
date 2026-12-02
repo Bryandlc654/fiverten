@@ -25,6 +25,15 @@ fiverten.com {
 		reverse_proxy api:4000
 	}
 	handle {
+		# Las paginas no se pueden cargar en iframes de otros sitios (clickjacking).
+		# El sello que se incrusta en webs de terceros es una imagen servida por
+		# /api/seal, asi que no le afecta.
+		header {
+			X-Frame-Options SAMEORIGIN
+			Content-Security-Policy "frame-ancestors 'self'; base-uri 'self'; object-src 'none'"
+			Permissions-Policy "camera=(), microphone=(), geolocation=(), payment=()"
+			Cross-Origin-Opener-Policy same-origin
+		}
 		reverse_proxy web:3000
 	}
 

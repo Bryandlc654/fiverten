@@ -10,7 +10,8 @@ Infraestructura: `infra/aws/fiverten.yaml` (stack de CloudFormation `fiverten`, 
 | DNS | Zona de Route 53 `fiverten.com` (A, CAA, SPF, DMARC, DKIM) |
 | Imágenes | S3 privado + CloudFront (variables `R2_*` apuntando a S3) |
 | Correo | Amazon SES por SMTP, remitente `no-reply@fiverten.com`, DKIM y MAIL FROM `mail.fiverten.com` (SPF alineado) |
-| Copias | `backup.sh` diario 03:15 → S3 (35 días) + 7 días en el servidor |
+| Copias | `backup.sh` diario 03:15 → S3 (35 días) + 7 días en el servidor; instantánea diaria del disco de Lightsail a la 01:00 UTC (7 últimas) |
+| Auditoría | CloudTrail `fiverten-audit` (todas las regiones, bucket `AuditBucketName`, 1 año) y GuardDuty |
 
 SSH: `ssh -i ~/.ssh/fiverten_lightsail ubuntu@<StaticIpAddress>`. Solo se permite
 desde la IP de `AdminCidr`; si cambia tu IP, actualiza el parámetro del stack.
@@ -37,6 +38,13 @@ docker build -t fiverten-web:latest frontend
 docker save fiverten-api:latest fiverten-web:latest | gzip | \
   ssh -i ~/.ssh/fiverten_lightsail ubuntu@<IP> 'gunzip | docker load'
 ssh -i ~/.ssh/fiverten_lightsail ubuntu@<IP> 'cd /opt/fiverten && docker compose up -d'
+```
+
+Si cambias el `Caddyfile`, recrea el contenedor (Compose monta el archivo
+directamente y `caddy reload` seguiría leyendo la versión anterior):
+
+```bash
+docker compose up -d --force-recreate caddy
 ```
 
 La API aplica `prisma migrate deploy` al arrancar. Si una migración añade
