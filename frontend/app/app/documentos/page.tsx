@@ -36,12 +36,15 @@ const REQUEST_STATUS: Record<string, string> = {
   revoked: 'Revocada',
 };
 
-function formatDate(value: string | null | undefined): string {
+function formatDate(value: string | null | undefined, dateOnly = false): string {
   if (!value) return '—';
   return new Date(value).toLocaleDateString('es-ES', {
     day: 'numeric',
     month: 'short',
     year: 'numeric',
+    // Las fechas sin hora se guardan a medianoche UTC: en hora local se
+    // mostrarian un dia antes al oeste de UTC.
+    ...(dateOnly ? { timeZone: 'UTC' } : {}),
   });
 }
 
@@ -305,7 +308,7 @@ export default function DocumentsPage() {
                           document.issuer,
                           document.documentNumber,
                           document.expiryDate
-                            ? `Válido hasta ${formatDate(document.expiryDate)}`
+                            ? `Válido hasta ${formatDate(document.expiryDate, true)}`
                             : null,
                         ]
                           .filter(Boolean)

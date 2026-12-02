@@ -2,6 +2,7 @@ import { BadRequestException, Injectable, NotFoundException } from '@nestjs/comm
 import { randomBytes, randomUUID } from 'crypto';
 import { Prisma } from '@prisma/client';
 import { decryptFile, secureFile } from '../common/file-security';
+import { safeFilename } from '../reviews/case-files';
 import { MailService } from '../mail/mail.service';
 import { recordConsent } from '../privacy/consent';
 import { PrismaService } from '../prisma/prisma.service';
@@ -369,6 +370,14 @@ export class VerificationService {
     if (!ALLOWED_MIME.has(file.mimetype)) {
       throw new BadRequestException('Formato no permitido. Usa PDF, JPG, PNG, WEBP o AVIF.');
     }
+    if (
+      details.issueDate &&
+      details.expiryDate &&
+      new Date(details.expiryDate).getTime() < new Date(details.issueDate).getTime()
+    ) {
+      throw new BadRequestException('La fecha de caducidad no puede ser anterior a la de emisión');
+    }
+    const filename = safeFilename(file.originalname);
     const secured = await secureFile(file);
     return this.prisma.withContext({ orgId, userId }, async (tx) => {
       const draft = await this.ensureDraft(tx, orgId);
@@ -389,7 +398,7 @@ export class VerificationService {
           ownerId: orgId,
           type: category,
           fileRef: `db://verification-documents/${documentId}`,
-          sourceRef: file.originalname.slice(0, 500),
+          sourceRef: filename,
           visibility: 'private',
           issueDate,
           expiryDate,
@@ -410,7 +419,7 @@ export class VerificationService {
           version: (last._max.version ?? 0) + 1,
           issueDate,
           expiryDate,
-          filename: file.originalname.slice(0, 255),
+          filename,
           mimeType: file.mimetype,
           size: secured.size,
           data: secured.data,
@@ -463,6 +472,7 @@ export class VerificationService {
     if (!ALLOWED_MIME.has(file.mimetype)) {
       throw new BadRequestException('Formato no permitido. Usa PDF, JPG, PNG, WEBP o AVIF.');
     }
+    const filename = safeFilename(file.originalname);
     const secured = await secureFile(file);
     return this.prisma.withContext({ orgId, userId }, async (tx) => {
       const project = await tx.verificationProject.findFirst({
@@ -489,7 +499,7 @@ export class VerificationService {
           ownerId: projectId,
           type: evidenceType ?? 'project',
           fileRef: `db://verification-documents/${documentId}`,
-          sourceRef: file.originalname.slice(0, 500),
+          sourceRef: filename,
           visibility: 'private',
           status: 'submitted',
           hash: secured.hash,
@@ -506,7 +516,7 @@ export class VerificationService {
           category: 'project',
           evidenceType: evidenceType ?? null,
           version: (last._max.version ?? 0) + 1,
-          filename: file.originalname.slice(0, 255),
+          filename,
           mimeType: file.mimetype,
           size: secured.size,
           data: secured.data,

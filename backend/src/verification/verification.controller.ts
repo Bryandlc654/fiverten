@@ -47,6 +47,12 @@ import { VerificationService, type VerificationUpload } from './verification.ser
 
 export const MAX_VERIFICATION_FILE_BYTES = 10 * 1024 * 1024;
 
+/** Nombre de archivo seguro en la cabecera (RFC 6266/5987): admite acentos. */
+function contentDisposition(type: 'inline' | 'attachment', filename: string): string {
+  const ascii = filename.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_');
+  return `${type}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+}
+
 @Controller('organizations/me/verification')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class CompanyVerificationController {
@@ -97,7 +103,7 @@ export class CompanyVerificationController {
   ) {
     const file = await this.verification.getCompanyDocument(this.requireOrg(orgId), id);
     res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${file.filename}"`);
+    res.setHeader('Content-Disposition', contentDisposition('inline', file.filename));
     return new StreamableFile(file.data);
   }
 
@@ -285,7 +291,7 @@ export class AdminVerificationController {
   ) {
     const file = await this.verification.adminDocument(id, documentId);
     res.setHeader('Content-Type', file.mimeType);
-    res.setHeader('Content-Disposition', `inline; filename="${file.filename}"`);
+    res.setHeader('Content-Disposition', contentDisposition('inline', file.filename));
     return new StreamableFile(file.data);
   }
 
