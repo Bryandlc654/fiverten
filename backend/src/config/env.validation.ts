@@ -91,6 +91,26 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     errors.push('PAYPAL_WEBHOOK_ID es obligatorio en produccion si PayPal esta configurado');
   }
 
+  // Google: opcional, pero si se configura debe estar completo.
+  const googleId = String(config.GOOGLE_CLIENT_ID ?? '').trim();
+  const googleSecret = String(config.GOOGLE_CLIENT_SECRET ?? '').trim();
+  if (Boolean(googleId) !== Boolean(googleSecret)) {
+    errors.push('GOOGLE_CLIENT_ID y GOOGLE_CLIENT_SECRET deben definirse juntos');
+  }
+  const googleRedirect = String(config.GOOGLE_REDIRECT_URI ?? '').trim();
+  if (googleRedirect) {
+    try {
+      const url = new URL(googleRedirect);
+      if (isProduction && url.protocol !== 'https:') {
+        errors.push('GOOGLE_REDIRECT_URI debe usar https en produccion');
+      }
+    } catch {
+      errors.push('GOOGLE_REDIRECT_URI no es una URL valida');
+    }
+  } else if (isProduction && googleId) {
+    errors.push('GOOGLE_REDIRECT_URI es obligatorio en produccion si Google esta configurado');
+  }
+
   for (const key of NUMERIC_KEYS) {
     const value = config[key];
     if (value !== undefined && value !== '' && Number.isNaN(Number(value))) {

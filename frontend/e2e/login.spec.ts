@@ -27,8 +27,13 @@ test.describe('Página de inicio de sesión', () => {
     await expect(page.getByText('© 2025 FIVERTEN. Todos los derechos reservados.')).toBeVisible();
   });
 
-  test('los botones SSO avisan que están próximamente', async ({ page }) => {
+  test('sin Google configurado, el botón avisa que está próximamente', async ({ page }) => {
+    const providers = page.waitForResponse((response) =>
+      response.url().includes('/auth/providers'),
+    );
     await page.goto('/login');
+    const body = (await (await providers).json()) as { google: boolean };
+    test.skip(body.google, 'Google está configurado en este backend');
     await page.getByRole('button', { name: 'Iniciar con Google' }).click();
     await expect(page.getByTestId('auth-notice')).toContainText('próximamente');
   });

@@ -24,6 +24,8 @@ import { PlatformSettingsService } from '../settings/settings.service';
 import { LoginDto } from './dto/login.dto';
 import { RegisterDto } from './dto/register.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
+import { GoogleSignupDto } from './dto/google-signup.dto';
+import { GoogleAuthError, type GoogleProfile } from './google-oauth.service';
 
 interface RequestContext {
   ipAddress?: string;
@@ -92,67 +94,15 @@ export class AuthService {
       );
     }
 
-    const created = await this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
-      const organization = await tx.organization.create({
-        data: {
-          publicId: generatePublicId(),
-          tradeName: dto.companyName.trim(),
-          legalName: dto.companyName.trim(),
-          slug: await buildUniqueSlug(tx, dto.companyName),
-          taxId: dto.taxId?.trim() || null,
-          email,
-          phone: dto.phone?.trim() || null,
-          status: 'active',
-          isActive: true,
-        },
-      });
-
-      await ensureAllSystemRoles(tx, organization.id);
-      const role = await ensureSystemRole(tx, organization.id, 'admin');
-
-      // Plan Free por defecto si la plataforma lo tiene configurado.
-      const freePlan = await tx.plan.findFirst({ where: { code: 'free', isActive: true } });
-      if (freePlan) {
-        const start = new Date();
-        const end = new Date(start);
-        end.setUTCMonth(end.getUTCMonth() + 1);
-        await tx.subscription.create({
-          data: {
-            organizationId: organization.id,
-            planId: freePlan.id,
-            status: 'active',
-            billingCycle: 'monthly',
-            currentPeriodStart: start,
-            currentPeriodEnd: end,
-          },
-        });
-      }
-
-      const username = dto.username ?? (await buildUniqueUsername(tx, email));
-      const user = await tx.user.create({
-        data: {
-          email,
-          username,
-          passwordHash,
-          firstName: dto.firstName?.trim() || null,
-          lastName: dto.lastName?.trim() || null,
-          phone: dto.phone?.trim() || null,
-          defaultOrganizationId: organization.id,
-          isActive: true,
-        },
-      });
-
-      await tx.organizationMembership.create({
-        data: {
-          organizationId: organization.id,
-          userId: user.id,
-          roleId: role.id,
-          isOwner: true,
-          isActive: true,
-        },
-      });
-
-      return { organization, role, user };
+    const created = await this.createOwnerAccount({
+      email,
+      passwordHash,
+      companyName: dto.companyName,
+      firstName: dto.firstName,
+      lastName: dto.lastName,
+      username: dto.username,
+      taxId: dto.taxId,
+      phone: dto.phone,
     });
 
     await this.recordAttempt(created.user.id, email, 'register', true, null, ctx);
@@ -182,6 +132,280 @@ export class AuthService {
       true,
       session,
     );
+  }
+
+  /** Crea organización + roles + plan Free + usuario propietario. */
+  private createOwnerAccount(input: {
+    email: string;
+    passwordHash: string;
+    companyName: string;
+    firstName?: string | null;
+    lastName?: string | null;
+    username?: string;
+    taxId?: string;
+    phone?: string;
+    googleSub?: string;
+    emailVerifiedAt?: Date;
+    avatarUrl?: string | null;
+  }) {
+    const email = input.email;
+    return this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
+      const organization = await tx.organization.create({
+        data: {
+          publicId: generatePublicId(),
+          tradeName: input.companyName.trim(),
+          legalName: input.companyName.trim(),
+          slug: await buildUniqueSlug(tx, input.companyName),
+          taxId: input.taxId?.trim() || null,
+          email,
+          phone: input.phone?.trim() || null,
+          status: 'active',
+          isActive: true,
+        },
+      });
+
+      await ensureAllSystemRoles(tx, organization.id);
+      const role = await ensureSystemRole(tx, organization.id, 'admin');
+
+      // Plan Free por defecto si la plataforma lo tiene configurado.
+      const freePlan = await tx.plan.findFirst({ where: { code: 'free', isActive: true } });
+      if (freePlan) {
+        const start = new Date();
+        const end = new Date(start);
+        end.setUTCMonth(end.getUTCMonth() + 1);
+        await tx.subscription.create({
+          data: {
+            organizationId: organization.id,
+            planId: freePlan.id,
+            status: 'active',
+            billingCycle: 'monthly',
+            currentPeriodStart: start,
+            currentPeriodEnd: end,
+          },
+        });
+      }
+
+      const username = input.username ?? (await buildUniqueUsername(tx, email));
+      const user = await tx.user.create({
+        data: {
+          email,
+          username,
+          passwordHash: input.passwordHash,
+          firstName: input.firstName?.trim() || null,
+          lastName: input.lastName?.trim() || null,
+          phone: input.phone?.trim() || null,
+          avatarUrl: input.avatarUrl ?? null,
+          googleSub: input.googleSub ?? null,
+          emailVerifiedAt: input.emailVerifiedAt ?? null,
+          defaultOrganizationId: organization.id,
+          isActive: true,
+        },
+      });
+
+      await tx.organizationMembership.create({
+        data: {
+          organizationId: organization.id,
+          userId: user.id,
+          roleId: role.id,
+          isOwner: true,
+          isActive: true,
+        },
+      });
+
+      return { organization, role, user };
+    });
+  }
+
+  // ---------------------------------------------------------------------------
+  // Inicio de sesión y registro con Google
+  // ---------------------------------------------------------------------------
+  /**
+   * Resuelve el perfil de Google: abre sesión, pide el segundo factor o, si no
+   * existe la cuenta, devuelve un ticket para completar el registro.
+   */
+  async googleSignIn(
+    profile: GoogleProfile,
+    ctx: RequestContext,
+  ): Promise<
+    | { kind: 'session'; result: Awaited<ReturnType<AuthService['finalizeLogin']>> }
+    | { kind: 'mfa'; mfaToken: string }
+    | { kind: 'signup'; ticket: string }
+  > {
+    if (!profile.emailVerified) {
+      await this.recordAttempt(null, profile.email, 'google_login', false, 'email_unverified', ctx);
+      throw new GoogleAuthError('email_unverified');
+    }
+
+    let user = await this.prisma.withContext({ isPlatformAdmin: true }, (tx) =>
+      tx.user.findFirst({ where: { googleSub: profile.sub, deletedAt: null } }),
+    );
+
+    if (!user) {
+      const byEmail = await this.prisma.withContext({ isPlatformAdmin: true }, (tx) =>
+        tx.user.findFirst({ where: { email: profile.email, deletedAt: null } }),
+      );
+      if (byEmail?.googleSub && byEmail.googleSub !== profile.sub) {
+        // El correo ya está vinculado a otra cuenta de Google.
+        await this.recordAttempt(
+          byEmail.id,
+          profile.email,
+          'google_login',
+          false,
+          'other_google',
+          ctx,
+        );
+        throw new GoogleAuthError('account_conflict');
+      }
+      if (byEmail) {
+        user = await this.linkGoogleAccount(byEmail, profile);
+      }
+    }
+
+    if (!user) {
+      if (!(await this.settings.registrationsEnabled())) {
+        throw new GoogleAuthError('registrations_closed');
+      }
+      const ticket = await this.jwt.signAsync(
+        {
+          sub: profile.sub,
+          email: profile.email,
+          fn: profile.firstName,
+          ln: profile.lastName,
+          pic: profile.picture,
+          purpose: 'google_signup',
+        },
+        { secret: this.googleJwtSecret, expiresIn: '30m' },
+      );
+      return { kind: 'signup', ticket };
+    }
+
+    const isLocked = !!user.lockedUntil && user.lockedUntil.getTime() > Date.now();
+    if (isLocked) {
+      await this.recordAttempt(user.id, user.email, 'google_login', false, 'locked', ctx);
+      throw new GoogleAuthError('locked');
+    }
+    if (!user.isActive) {
+      await this.recordAttempt(user.id, user.email, 'google_login', false, 'inactive', ctx);
+      throw new GoogleAuthError('inactive');
+    }
+
+    // Google sustituye a la contraseña, no al segundo factor.
+    if (user.mfaEnabled) {
+      await this.recordAttempt(user.id, user.email, 'mfa_challenge', true, null, ctx);
+      return { kind: 'mfa', mfaToken: await this.signMfaToken(user.id) };
+    }
+    return { kind: 'session', result: await this.finalizeLogin(user, ctx) };
+  }
+
+  /** Completa el alta con Google: el usuario solo indica el nombre de su empresa. */
+  async completeGoogleSignup(ticket: string, dto: GoogleSignupDto, ctx: RequestContext) {
+    if (dto.website?.trim()) {
+      throw new ConflictException('No se pudo completar el registro con esos datos.');
+    }
+    let payload: {
+      sub?: string;
+      email?: string;
+      fn?: string | null;
+      ln?: string | null;
+      pic?: string | null;
+      purpose?: string;
+    };
+    try {
+      payload = await this.jwt.verifyAsync(ticket, { secret: this.googleJwtSecret });
+    } catch {
+      throw new UnauthorizedException(
+        'El registro con Google ha caducado. Vuelve a pulsar «Registrarse con Google».',
+      );
+    }
+    if (payload.purpose !== 'google_signup' || !payload.sub || !payload.email) {
+      throw new UnauthorizedException('El registro con Google no es válido');
+    }
+    if (!(await this.settings.registrationsEnabled())) {
+      throw new ForbiddenException('El registro de nuevas empresas está desactivado');
+    }
+
+    const existing = await this.prisma.withContext({ isPlatformAdmin: true }, (tx) =>
+      tx.user.findFirst({
+        where: { OR: [{ email: payload.email }, { googleSub: payload.sub }] },
+        select: { id: true },
+      }),
+    );
+    if (existing) {
+      throw new ConflictException(
+        'Ya existe una cuenta con este correo. Inicia sesión con Google desde la página de acceso.',
+      );
+    }
+
+    const created = await this.createOwnerAccount({
+      email: payload.email,
+      // Sin contraseña utilizable: si la quiere, la crea con «He olvidado mi contraseña».
+      passwordHash: await hashPassword(randomToken(32)),
+      companyName: dto.companyName,
+      firstName: payload.fn ?? null,
+      lastName: payload.ln ?? null,
+      avatarUrl: payload.pic?.startsWith('https://') ? payload.pic : null,
+      googleSub: payload.sub,
+      emailVerifiedAt: new Date(),
+    });
+    await this.recordAttempt(created.user.id, created.user.email, 'register', true, 'google', ctx);
+
+    const session = await this.createSession(
+      {
+        userId: created.user.id,
+        email: created.user.email,
+        organizationId: created.organization.id,
+        role: created.role.baseRole,
+        isOwner: true,
+        isSuperAdmin: created.user.isSuperAdmin,
+        isStaff: created.user.isFivertenStaff,
+        isSupportAgent: created.user.isSupportAgent,
+        isVerifier: created.user.isVerifier,
+      },
+      ctx,
+    );
+    return this.buildResponse(
+      created.user,
+      created.organization,
+      created.role.baseRole,
+      true,
+      session,
+    );
+  }
+
+  /**
+   * Vincula Google a una cuenta existente con el mismo correo (Google ha
+   * verificado que el correo es suyo). Si el correo de la cuenta no estaba
+   * verificado, alguien pudo registrarlo antes que su dueño: se invalida la
+   * contraseña y se cierran sus sesiones (protección contra pre-secuestro).
+   */
+  private async linkGoogleAccount(user: User, profile: GoogleProfile): Promise<User> {
+    const unverified = !user.emailVerifiedAt;
+    return this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
+      if (unverified) {
+        await tx.session.updateMany({
+          where: { userId: user.id, isActive: true },
+          data: { isActive: false, revokedAt: new Date(), revokeReason: 'google_link' },
+        });
+        await tx.refreshToken.updateMany({
+          where: { userId: user.id, revokedAt: null },
+          data: { revokedAt: new Date(), revokeReason: 'google_link' },
+        });
+      }
+      return tx.user.update({
+        where: { id: user.id },
+        data: {
+          googleSub: profile.sub,
+          emailVerifiedAt: user.emailVerifiedAt ?? new Date(),
+          passwordHash: unverified ? await hashPassword(randomToken(32)) : undefined,
+          firstName: user.firstName ?? profile.firstName,
+          lastName: user.lastName ?? profile.lastName,
+        },
+      });
+    });
+  }
+
+  private get googleJwtSecret(): string {
+    return `${this.config.get<string>('JWT_ACCESS_SECRET') ?? ''}:google-signup`;
   }
 
   // ---------------------------------------------------------------------------
@@ -332,7 +556,9 @@ export class AuthService {
       throw new BadRequestException('La verificación en dos pasos ya está activada');
     }
     if (!user.mfaSecretEncrypted) {
-      throw new BadRequestException('Inicia primero la configuración de la verificación en dos pasos');
+      throw new BadRequestException(
+        'Inicia primero la configuración de la verificación en dos pasos',
+      );
     }
     if (!this.checkMfaCode(user.mfaSecretEncrypted, code)) {
       throw new BadRequestException('El código de verificación no es correcto');
@@ -387,7 +613,9 @@ export class AuthService {
 
     const isLocked = !!user.lockedUntil && user.lockedUntil.getTime() > Date.now();
     if (isLocked) {
-      throw new UnauthorizedException('La cuenta está bloqueada temporalmente. Inténtalo más tarde.');
+      throw new UnauthorizedException(
+        'La cuenta está bloqueada temporalmente. Inténtalo más tarde.',
+      );
     }
 
     if (!this.checkMfaCode(user.mfaSecretEncrypted, code)) {

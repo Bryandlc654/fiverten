@@ -145,6 +145,8 @@ model User {
   blockReason           String?   @map("block_reason") @db.VarChar(255)
   mfaEnabled            Boolean   @default(false) @map("mfa_enabled")
   mfaSecretEncrypted    String?   @map("mfa_secret_encrypted") @db.VarChar(512)
+  // "sub" de Google si la cuenta inició sesión con Google.
+  googleSub             String?   @unique @map("google_sub") @db.VarChar(255)
   metadata              Json      @default("{}") @db.JsonB
   createdAt             DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
   updatedAt             DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)

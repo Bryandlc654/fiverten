@@ -26,3 +26,7 @@ process.env.APP_DATABASE_URL =
 process.env.PAYPAL_CLIENT_ID = '';
 process.env.PAYPAL_CLIENT_SECRET = '';
 process.env.PAYPAL_WEBHOOK_ID = '';
+// Google desactivado por defecto; google-auth.e2e simula el canje del código.
+process.env.GOOGLE_CLIENT_ID = '';
+process.env.GOOGLE_CLIENT_SECRET = '';
+process.env.GOOGLE_REDIRECT_URI = '';

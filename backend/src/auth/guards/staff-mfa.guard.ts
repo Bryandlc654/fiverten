@@ -14,8 +14,7 @@ export class StaffMfaGuard implements CanActivate {
 
     const configured = process.env.REQUIRE_STAFF_MFA?.toLowerCase();
     const required =
-      configured === 'true' ||
-      (configured !== 'false' && process.env.NODE_ENV === 'production');
+      configured === 'true' || (configured !== 'false' && process.env.NODE_ENV === 'production');
     if (required && !user.mfaEnabled) {
       throw new ForbiddenException({
         statusCode: 403,

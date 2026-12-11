@@ -36,6 +36,12 @@ interface AuthContextValue extends AuthState {
   /** Completa el login cuando la cuenta tiene 2FA activado. */
   verifyMfa: (mfaToken: string, code: string) => Promise<AuthResponse>;
   register: (payload: RegisterPayload) => Promise<AuthResponse>;
+  /** Alta de empresa tras volver de Google sin cuenta previa. */
+  completeGoogleSignup: (payload: {
+    ticket: string;
+    companyName: string;
+    website?: string;
+  }) => Promise<AuthResponse>;
   logout: () => Promise<void>;
   /** Vuelve a pedir la sesión al backend (p. ej. tras unirse a una empresa). */
   reloadSession: () => Promise<void>;
@@ -113,6 +119,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     [apply],
   );
 
+  const completeGoogleSignup = useCallback(
+    async (payload: { ticket: string; companyName: string; website?: string }) => {
+      const response = await api.completeGoogleSignup(payload);
+      apply(response);
+      return response;
+    },
+    [apply],
+  );
+
   const logout = useCallback(async () => {
     try {
       await api.logout();
@@ -141,10 +156,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       login,
       verifyMfa,
       register,
+      completeGoogleSignup,
       logout,
       reloadSession,
     }),
-    [user, organization, role, isLoading, login, verifyMfa, register, logout, reloadSession],
+    [
+      user,
+      organization,
+      role,
+      isLoading,
+      login,
+      verifyMfa,
+      register,
+      completeGoogleSignup,
+      logout,
+      reloadSession,
+    ],
   );
 
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>;

@@ -1646,6 +1646,25 @@ export const api = {
     });
     return refreshInFlight;
   },
+  authProviders(): Promise<{ google: boolean }> {
+    return request<{ google: boolean }>('/auth/providers');
+  },
+  /** URL a la que se navega (no fetch) para iniciar el acceso con Google. */
+  googleStartUrl(mode: 'login' | 'register', next?: string): string {
+    const params = new URLSearchParams({ mode });
+    if (next) params.set('next', next);
+    return `${API_URL}/auth/google/start?${params.toString()}`;
+  },
+  completeGoogleSignup(payload: {
+    ticket: string;
+    companyName: string;
+    website?: string;
+  }): Promise<AuthResponse> {
+    return request<AuthResponse>('/auth/google/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
+  },
   logout(): Promise<{ success: boolean }> {
     return request<{ success: boolean }>('/auth/logout', { method: 'POST' });
   },
