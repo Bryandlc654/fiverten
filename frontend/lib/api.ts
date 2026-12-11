@@ -840,6 +840,9 @@ export interface AdminPayment {
   periodEnd: string | null;
   paidAt: string | null;
   createdAt: string;
+  planId?: string | null;
+  billingCycle?: BillingCycle | null;
+  providerCaptureId?: string | null;
   organization?: { id: string; tradeName: string; slug: string };
 }
 
@@ -864,7 +867,18 @@ export interface CompanySubscription {
   subscription: AdminSubscription | null;
   plan: AdminPlan | null;
   usage: { users: number; reviews: number };
+  checkout?: { provider: 'paypal'; enabled: boolean; environment: 'sandbox' | 'live' };
 }
+
+export interface CheckoutStart {
+  orderId: string;
+  approveUrl: string;
+  paymentId: string;
+}
+
+export type CheckoutResult =
+  | { status: 'paid'; subscription: AdminSubscription }
+  | { status: 'pending' | 'failed'; subscription: null };
 
 export interface PlatformSettingItem {
   key: string;
@@ -2719,6 +2733,18 @@ export const api = {
     return request<AdminSubscription>('/organizations/me/subscription/change', {
       method: 'POST',
       body: JSON.stringify({ planId }),
+    });
+  },
+  startPaypalCheckout(planId: string, billingCycle: BillingCycle): Promise<CheckoutStart> {
+    return request<CheckoutStart>('/organizations/me/subscription/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ planId, billingCycle }),
+    });
+  },
+  capturePaypalCheckout(orderId: string): Promise<CheckoutResult> {
+    return request<CheckoutResult>('/organizations/me/subscription/checkout/capture', {
+      method: 'POST',
+      body: JSON.stringify({ orderId }),
     });
   },
   myPayments(params: ListParams = {}): Promise<Paginated<AdminPayment>> {

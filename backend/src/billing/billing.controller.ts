@@ -13,8 +13,11 @@ import {
   Post,
   Put,
   Query,
+  Req,
   UseGuards,
 } from '@nestjs/common';
+import { SkipThrottle, Throttle } from '@nestjs/throttler';
+import type { Request } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PlatformAdmin } from '../auth/decorators/platform-admin.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -23,9 +26,13 @@ import { StaffMfaGuard } from '../auth/guards/staff-mfa.guard';
 import { PlatformAdminGuard } from '../auth/guards/platform-admin.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { BillingService } from './billing.service';
+import { PaypalCheckoutService } from './paypal-checkout.service';
+import type { PaypalWebhookEvent } from './paypal.service';
 import {
   CancelSubscriptionDto,
+  CaptureCheckoutDto,
   ChangePlanDto,
+  CheckoutDto,
   CreatePaymentDto,
   PlanDto,
   UpdatePaymentDto,
@@ -126,11 +133,44 @@ export class AdminBillingController {
 @Controller('organizations/me')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class CompanyBillingController {
-  constructor(private readonly billing: BillingService) {}
+  constructor(
+    private readonly billing: BillingService,
+    private readonly checkout: PaypalCheckoutService,
+  ) {}
 
   @Get('subscription')
   subscription(@CurrentUser('organizationId') orgId: string | null) {
-    return this.billing.companySubscription(this.requireOrg(orgId));
+    return this.billing.companySubscription(this.requireOrg(orgId), this.checkout.publicConfig());
+  }
+
+  /** Crea la orden de PayPal y devuelve el enlace al que redirigir al comprador. */
+  @Post('subscription/checkout')
+  @HttpCode(HttpStatus.OK)
+  @Roles('admin')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  startCheckout(
+    @CurrentUser('organizationId') orgId: string | null,
+    @CurrentUser('userId') userId: string,
+    @Body() dto: CheckoutDto,
+  ) {
+    return this.checkout.startCheckout(
+      this.requireOrg(orgId),
+      userId,
+      dto.planId,
+      dto.billingCycle ?? 'monthly',
+    );
+  }
+
+  /** El comprador vuelve de PayPal: se cobra la orden y se activa el plan. */
+  @Post('subscription/checkout/capture')
+  @HttpCode(HttpStatus.OK)
+  @Roles('admin')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  captureCheckout(
+    @CurrentUser('organizationId') orgId: string | null,
+    @Body() dto: CaptureCheckoutDto,
+  ) {
+    return this.checkout.captureCheckout(this.requireOrg(orgId), dto.orderId);
   }
 
   @Post('subscription/change')
@@ -170,5 +210,22 @@ export class PublicBillingController {
   async plans() {
     const result = await this.billing.listPlans(false);
     return { plans: result.plans.filter((plan) => plan.isPublic) };
+  }
+}
+
+/** Webhooks de PayPal. Sin autenticación: la firma se verifica con la API de PayPal. */
+@Controller('billing/paypal')
+@SkipThrottle()
+export class PaypalWebhookController {
+  constructor(private readonly checkout: PaypalCheckoutService) {}
+
+  @Post('webhook')
+  @HttpCode(HttpStatus.OK)
+  webhook(@Req() req: Request, @Body() event: PaypalWebhookEvent) {
+    const headers: Record<string, string | undefined> = {};
+    for (const [key, value] of Object.entries(req.headers)) {
+      headers[key.toLowerCase()] = Array.isArray(value) ? value[0] : value;
+    }
+    return this.checkout.handleWebhook(headers, event);
   }
 }

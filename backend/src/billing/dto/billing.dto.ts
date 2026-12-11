@@ -9,6 +9,7 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   Min,
   MinLength,
@@ -23,7 +24,7 @@ export const SUBSCRIPTION_STATUSES = [
 ] as const;
 export const BILLING_CYCLES = ['monthly', 'yearly'] as const;
 export const PAYMENT_STATUSES = ['paid', 'pending', 'failed', 'refunded'] as const;
-export const PAYMENT_METHODS = ['manual', 'card', 'transfer', 'other'] as const;
+export const PAYMENT_METHODS = ['manual', 'card', 'transfer', 'paypal', 'other'] as const;
 
 export class PlanDto {
   @IsString()
@@ -91,9 +92,15 @@ export class PlanDto {
 export class UpdatePlanDto {
   @IsOptional() @IsString() @MinLength(2) @MaxLength(100) name?: string;
   @IsOptional() @IsString() @MaxLength(4000) description?: string;
-  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
   priceMonthly?: number;
-  @IsOptional() @Type(() => Number) @IsNumber({ maxDecimalPlaces: 2 }) @Min(0)
+  @IsOptional()
+  @Type(() => Number)
+  @IsNumber({ maxDecimalPlaces: 2 })
+  @Min(0)
   priceYearly?: number;
   @IsOptional() @IsString() @MaxLength(3) currency?: string;
   @IsOptional() @IsInt() @Min(0) reviewLimit?: number | null;
@@ -140,9 +147,11 @@ export class UpsertSubscriptionDto {
 
 export class UpdateSubscriptionDto {
   @IsOptional() @IsUUID() planId?: string;
-  @IsOptional() @IsIn(SUBSCRIPTION_STATUSES)
+  @IsOptional()
+  @IsIn(SUBSCRIPTION_STATUSES)
   status?: (typeof SUBSCRIPTION_STATUSES)[number];
-  @IsOptional() @IsIn(BILLING_CYCLES)
+  @IsOptional()
+  @IsIn(BILLING_CYCLES)
   billingCycle?: (typeof BILLING_CYCLES)[number];
   @IsOptional() @IsDateString() currentPeriodStart?: string;
   @IsOptional() @IsDateString() currentPeriodEnd?: string;
@@ -154,6 +163,22 @@ export class UpdateSubscriptionDto {
 export class ChangePlanDto {
   @IsUUID()
   planId!: string;
+}
+
+export class CheckoutDto {
+  @IsUUID()
+  planId!: string;
+
+  @IsOptional()
+  @IsIn(BILLING_CYCLES)
+  billingCycle?: (typeof BILLING_CYCLES)[number];
+}
+
+export class CaptureCheckoutDto {
+  // Id de orden de PayPal (alfanumérico, ~17 caracteres).
+  @IsString()
+  @Matches(/^[A-Z0-9]{5,40}$/)
+  orderId!: string;
 }
 
 export class CancelSubscriptionDto {

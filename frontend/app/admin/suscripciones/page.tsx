@@ -31,6 +31,7 @@ const METHOD_LABELS: Record<string, string> = {
   manual: 'Manual',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  paypal: 'PayPal',
   other: 'Otro',
 };
 

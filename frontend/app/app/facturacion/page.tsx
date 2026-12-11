@@ -8,6 +8,7 @@ import {
   api,
   type AdminPayment,
   type AdminPlan,
+  type BillingCycle,
   type CompanySubscription,
 } from '../../../lib/api';
 import { useAuth } from '../../../lib/auth-context';
@@ -20,6 +21,18 @@ const STATUS_LABELS: Record<string, { label: string; tone: string }> = {
   cancelled: { label: 'Cancelada', tone: 'bg-slate-100 text-slate-500' },
   expired: { label: 'Expirada', tone: 'bg-red-50 text-red-600' },
 };
+
+function money(amount: number, currency = 'EUR'): string {
+  try {
+    return new Intl.NumberFormat('es-ES', { style: 'currency', currency }).format(amount);
+  } catch {
+    return `${amount} ${currency}`;
+  }
+}
+
+function isPaid(plan: AdminPlan | null | undefined): boolean {
+  return Boolean(plan && (plan.priceMonthly > 0 || plan.priceYearly > 0));
+}
 
 const PAYMENT_LABELS: Record<string, string> = {
   paid: 'Pagado',
@@ -36,7 +49,17 @@ export default function MembershipPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [changing, setChanging] = useState<string | null>(null);
+  const [cycle, setCycle] = useState<BillingCycle>('monthly');
   const canChange = roleAtLeast(role, 'admin');
+  const paypalEnabled = Boolean(data?.checkout?.enabled);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get('pago') === 'cancelado') {
+      setNotice('Has cancelado el pago en PayPal. No se ha realizado ningún cargo.');
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
 
   useEffect(() => {
     Promise.all([
@@ -54,8 +77,26 @@ export default function MembershipPage() {
       );
   }, []);
 
+  async function payWithPaypal(plan: AdminPlan) {
+    setChanging(plan.id);
+    setError(null);
+    setNotice(null);
+    try {
+      const { approveUrl } = await api.startPaypalCheckout(plan.id, cycle);
+      window.location.assign(approveUrl);
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : 'No se pudo iniciar el pago con PayPal');
+      setChanging(null);
+    }
+  }
+
   async function changePlan(plan: AdminPlan) {
-    if (!window.confirm(`¿Cambiar al plan ${plan.name}?`)) return;
+    const losesPaidTime =
+      isPaid(data?.plan) && data?.subscription?.status === 'active' && !isPaid(plan);
+    const message = losesPaidTime
+      ? `¿Cambiar al plan ${plan.name}? Perderás el tiempo restante del plan de pago actual.`
+      : `¿Cambiar al plan ${plan.name}?`;
+    if (!window.confirm(message)) return;
     setChanging(plan.id);
     setError(null);
     setNotice(null);
@@ -105,8 +146,14 @@ export default function MembershipPage() {
               </div>
 
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
-                <Metric label="Precio mensual" value={`${data.plan?.priceMonthly ?? 0} €`} />
-                <Metric label="Precio anual" value={`${data.plan?.priceYearly ?? 0} €`} />
+                <Metric
+                  label="Precio mensual"
+                  value={money(data.plan?.priceMonthly ?? 0, data.plan?.currency)}
+                />
+                <Metric
+                  label="Precio anual"
+                  value={money(data.plan?.priceYearly ?? 0, data.plan?.currency)}
+                />
                 <Metric
                   label="Reseñas incluidas"
                   value={data.plan?.reviewLimit ? String(data.plan.reviewLimit) : 'Ilimitadas'}
@@ -143,7 +190,9 @@ export default function MembershipPage() {
                     </dd>
                   </div>
                   <div className="flex justify-between gap-2">
-                    <dt className="text-slate-500">Renueva el</dt>
+                    <dt className="text-slate-500">
+                      {isPaid(data.plan) ? 'Pagado hasta el' : 'Renueva el'}
+                    </dt>
                     <dd className="font-medium text-slate-900">
                       {new Date(data.subscription.currentPeriodEnd).toLocaleDateString('es-ES')}
                     </dd>
@@ -156,9 +205,17 @@ export default function MembershipPage() {
                 </dl>
               )}
 
+              {data.subscription?.status === 'past_due' && isPaid(data.plan) && (
+                <Alert tone="error">
+                  Tu periodo pagado ha vencido. Renueva el plan {data.plan?.name} con PayPal para no
+                  volver al plan gratuito.
+                </Alert>
+              )}
+
               <p className="mt-4 text-xs text-slate-400">
-                Los cambios de plan se aplican de inmediato. Para cancelar o resolver un pago,
-                contacta con soporte.
+                Los planes de pago se abonan por adelantado con PayPal (tarjeta o saldo PayPal) y se
+                activan al confirmar el pago. Si pagas el mismo plan antes de que venza, el periodo
+                se amplía. Para reembolsos o facturas, contacta con soporte.
               </p>
             </section>
 
@@ -170,7 +227,33 @@ export default function MembershipPage() {
                     Puedes subir o bajar de plan cuando quieras.
                   </p>
                 </div>
+                <div
+                  role="group"
+                  aria-label="Ciclo de facturación"
+                  className="inline-flex rounded-lg border border-slate-200 p-0.5 text-xs font-semibold"
+                >
+                  {(['monthly', 'yearly'] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      onClick={() => setCycle(value)}
+                      aria-pressed={cycle === value}
+                      className={`rounded-md px-3 py-1.5 transition ${
+                        cycle === value ? 'bg-blue-600 text-white' : 'text-slate-600'
+                      }`}
+                    >
+                      {value === 'monthly' ? 'Mensual' : 'Anual'}
+                    </button>
+                  ))}
+                </div>
               </div>
+
+              {canChange && !paypalEnabled && plans.some((plan) => isPaid(plan)) && (
+                <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                  El pago online no está disponible en este momento. Contacta con soporte para
+                  contratar un plan de pago.
+                </p>
+              )}
 
               {!canChange && (
                 <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-xs text-slate-500">
@@ -184,6 +267,36 @@ export default function MembershipPage() {
                 <div className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
                   {plans.map((plan) => {
                     const current = data.plan?.id === plan.id;
+                    const paid = isPaid(plan);
+                    const price = cycle === 'yearly' ? plan.priceYearly : plan.priceMonthly;
+                    const cycleAvailable = !paid || price > 0;
+                    // Un plan de pago se puede volver a pagar (renovar) aunque sea el actual.
+                    const renewable =
+                      current &&
+                      paid &&
+                      (data.subscription?.billingCycle === cycle ||
+                        data.subscription?.status === 'past_due');
+                    const disabled =
+                      !canChange ||
+                      changing !== null ||
+                      !cycleAvailable ||
+                      (paid ? !paypalEnabled || (current && !renewable) : current);
+                    const label =
+                      changing === plan.id
+                        ? paid
+                          ? 'Redirigiendo a PayPal…'
+                          : 'Cambiando…'
+                        : !cycleAvailable
+                          ? `Sin precio ${cycle === 'yearly' ? 'anual' : 'mensual'}`
+                          : paid
+                            ? renewable
+                              ? 'Renovar con PayPal'
+                              : current
+                                ? 'Plan actual'
+                                : 'Pagar con PayPal'
+                            : current
+                              ? 'Plan actual'
+                              : 'Cambiar a este plan';
                     return (
                       <article
                         key={plan.id}
@@ -200,9 +313,11 @@ export default function MembershipPage() {
                           )}
                         </div>
                         <p className="mt-1 text-2xl font-bold text-slate-900">
-                          {plan.priceMonthly > 0 ? `${plan.priceMonthly} €` : 'Personalizado'}
-                          {plan.priceMonthly > 0 && (
-                            <span className="text-xs font-medium text-slate-500">/mes</span>
+                          {price > 0 ? money(price, plan.currency) : paid ? '—' : 'Gratis'}
+                          {price > 0 && (
+                            <span className="text-xs font-medium text-slate-500">
+                              {cycle === 'yearly' ? '/año' : '/mes'}
+                            </span>
                           )}
                         </p>
                         <p className="mt-1 min-h-[36px] text-xs text-slate-500">
@@ -220,19 +335,17 @@ export default function MembershipPage() {
                         </ul>
                         <button
                           type="button"
-                          onClick={() => void changePlan(plan)}
-                          disabled={current || !canChange || changing !== null}
+                          onClick={() => void (paid ? payWithPaypal(plan) : changePlan(plan))}
+                          disabled={disabled}
                           className={`mt-4 w-full rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-60 ${
-                            current
+                            current && !renewable
                               ? 'border border-blue-200 bg-white text-blue-700'
-                              : 'bg-blue-600 text-white hover:bg-blue-600'
+                              : paid
+                                ? 'bg-[#ffc439] text-slate-900 hover:bg-[#f2ba36]'
+                                : 'bg-blue-600 text-white hover:bg-blue-700'
                           }`}
                         >
-                          {current
-                            ? 'Plan actual'
-                            : changing === plan.id
-                              ? 'Cambiando…'
-                              : 'Cambiar a este plan'}
+                          {label}
                         </button>
                       </article>
                     );
@@ -258,7 +371,10 @@ export default function MembershipPage() {
                     >
                       <div>
                         <p className="font-semibold text-slate-900">
-                          {payment.amount} {payment.currency}
+                          {money(payment.amount, payment.currency)}
+                          {payment.method === 'paypal' && (
+                            <span className="ml-2 text-xs font-medium text-slate-500">PayPal</span>
+                          )}
                         </p>
                         <p className="text-xs text-slate-500">
                           {new Date(payment.createdAt).toLocaleDateString('es-ES')}

@@ -54,7 +54,15 @@ function planView(plan: {
   };
 }
 
-function addMonths(date: Date, months: number): Date {
+/** Un plan es de pago si tiene precio mensual o anual. */
+export function isPaidPlan(plan: {
+  priceMonthly: Prisma.Decimal | number;
+  priceYearly: Prisma.Decimal | number;
+}): boolean {
+  return number(plan.priceMonthly) > 0 || number(plan.priceYearly) > 0;
+}
+
+export function addMonths(date: Date, months: number): Date {
   const next = new Date(date);
   next.setUTCMonth(next.getUTCMonth() + months);
   return next;
@@ -440,7 +448,7 @@ export class BillingService {
   // ---------------------------------------------------------------------------
   // Ámbito empresa: estado de suscripción, uso y pagos
   // ---------------------------------------------------------------------------
-  async companySubscription(orgId: string) {
+  async companySubscription(orgId: string, checkout?: Record<string, unknown>) {
     return this.prisma.withContext({ orgId }, async (tx) => {
       const subscription = await tx.subscription.findUnique({
         where: { organizationId: orgId },
@@ -476,6 +484,7 @@ export class BillingService {
           users: members + pendingInvitations,
           reviews,
         },
+        ...(checkout ? { checkout } : {}),
       };
     });
   }
@@ -501,41 +510,14 @@ export class BillingService {
         return this.subscriptionView(subscription);
       }
 
-      const now = new Date();
-
-      const [members, invitations] = await Promise.all([
-        tx.organizationMembership.count({ where: { organizationId: orgId, isActive: true } }),
-        tx.organizationInvitation.count({
-          where: {
-            organizationId: orgId,
-            acceptedAt: null,
-            revokedAt: null,
-            expiresAt: { gt: now },
-          },
-        }),
-      ]);
-      const users = members + invitations;
-      if (plan.userLimit !== null && users > plan.userLimit) {
+      if (isPaidPlan(plan)) {
         throw new BadRequestException(
-          `El plan ${plan.name} permite ${plan.userLimit} usuarios y actualmente tienes ${users}.`,
+          `El plan ${plan.name} es de pago: contrátalo con el botón "Pagar con PayPal".`,
         );
       }
 
-      if (plan.reviewLimit !== null) {
-        const window = this.reviewWindow(subscription, now);
-        const reviewCount = await tx.review.count({
-          where: {
-            organizationId: orgId,
-            deletedAt: null,
-            createdAt: { gte: window.from, lte: window.to },
-          },
-        });
-        if (reviewCount > plan.reviewLimit) {
-          throw new BadRequestException(
-            `El plan ${plan.name} permite ${plan.reviewLimit} reseñas en el periodo y ya tienes ${reviewCount}.`,
-          );
-        }
-      }
+      const now = new Date();
+      await this.assertPlanFitsUsage(tx, orgId, plan, subscription, now);
 
       const updated = subscription
         ? await tx.subscription.update({
@@ -609,6 +591,49 @@ export class BillingService {
   // ---------------------------------------------------------------------------
   // Límites de plan (se usan dentro de transacciones existentes)
   // ---------------------------------------------------------------------------
+  /** Falla si el uso actual de la empresa no cabe en los límites del plan. */
+  async assertPlanFitsUsage(
+    tx: Prisma.TransactionClient,
+    orgId: string,
+    plan: { name: string; userLimit: number | null; reviewLimit: number | null },
+    subscription: { currentPeriodStart: Date; currentPeriodEnd: Date } | null,
+    now = new Date(),
+  ) {
+    const [members, invitations] = await Promise.all([
+      tx.organizationMembership.count({ where: { organizationId: orgId, isActive: true } }),
+      tx.organizationInvitation.count({
+        where: {
+          organizationId: orgId,
+          acceptedAt: null,
+          revokedAt: null,
+          expiresAt: { gt: now },
+        },
+      }),
+    ]);
+    const users = members + invitations;
+    if (plan.userLimit !== null && users > plan.userLimit) {
+      throw new BadRequestException(
+        `El plan ${plan.name} permite ${plan.userLimit} usuarios y actualmente tienes ${users}.`,
+      );
+    }
+
+    if (plan.reviewLimit !== null) {
+      const window = this.reviewWindow(subscription, now);
+      const reviewCount = await tx.review.count({
+        where: {
+          organizationId: orgId,
+          deletedAt: null,
+          createdAt: { gte: window.from, lte: window.to },
+        },
+      });
+      if (reviewCount > plan.reviewLimit) {
+        throw new BadRequestException(
+          `El plan ${plan.name} permite ${plan.reviewLimit} reseñas en el periodo y ya tienes ${reviewCount}.`,
+        );
+      }
+    }
+  }
+
   async assertCanAddUser(tx: Prisma.TransactionClient, orgId: string) {
     const plan = await this.planFor(tx, orgId);
     if (!plan?.userLimit) return;
@@ -753,7 +778,7 @@ export class BillingService {
     return subscription?.plan ?? (await tx.plan.findFirst({ where: { code: 'free' } }));
   }
 
-  private subscriptionView(
+  subscriptionView(
     row: Prisma.SubscriptionGetPayload<{
       include: {
         plan: true;
@@ -784,7 +809,7 @@ export class BillingService {
     };
   }
 
-  private paymentView<T extends { amount: Prisma.Decimal | number }>(row: T) {
+  paymentView<T extends { amount: Prisma.Decimal | number }>(row: T) {
     return { ...row, amount: number(row.amount) };
   }
 }

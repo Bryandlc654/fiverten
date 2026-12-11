@@ -77,6 +77,20 @@ export function validateEnvironment(config: Record<string, unknown>): Record<str
     }
   }
 
+  // PayPal: opcional, pero si se configura debe estar completo.
+  const paypalEnv = String(config.PAYPAL_ENV ?? '').toLowerCase();
+  if (paypalEnv && !['sandbox', 'live'].includes(paypalEnv)) {
+    errors.push('PAYPAL_ENV debe ser sandbox o live');
+  }
+  const paypalId = String(config.PAYPAL_CLIENT_ID ?? '').trim();
+  const paypalSecret = String(config.PAYPAL_CLIENT_SECRET ?? '').trim();
+  if (Boolean(paypalId) !== Boolean(paypalSecret)) {
+    errors.push('PAYPAL_CLIENT_ID y PAYPAL_CLIENT_SECRET deben definirse juntos');
+  }
+  if (isProduction && paypalId && !String(config.PAYPAL_WEBHOOK_ID ?? '').trim()) {
+    errors.push('PAYPAL_WEBHOOK_ID es obligatorio en produccion si PayPal esta configurado');
+  }
+
   for (const key of NUMERIC_KEYS) {
     const value = config[key];
     if (value !== undefined && value !== '' && Number.isNaN(Number(value))) {

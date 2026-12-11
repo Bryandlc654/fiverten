@@ -14,45 +14,45 @@ datasource db {
 }
 
 model Organization {
-  id                     String    @id @default(uuid()) @db.Uuid
-  publicId               String    @unique @map("public_id") @db.VarChar(32)
-  legalName              String?   @map("legal_name") @db.VarChar(255)
-  tradeName              String    @map("trade_name") @db.VarChar(200)
-  slug                   String    @unique @db.VarChar(180)
-  taxId                  String?   @map("tax_id") @db.VarChar(50)
-  description            String?   @db.Text
-  presentationUrl        String?   @map("presentation_url") @db.VarChar(500)
-  logoUrl                String?   @map("logo_url") @db.VarChar(500)
-  coverUrl               String?   @map("cover_url") @db.VarChar(500)
-  website                String?   @db.VarChar(255)
-  email                  String?   @db.VarChar(255)
-  phone                  String?   @db.VarChar(50)
-  sectorId               String?   @map("sector_id") @db.Uuid
-  countryId              String?   @map("country_id") @db.Uuid
-  locale                 String    @default("es") @db.VarChar(10)
-  billingCurrency        String    @default("EUR") @map("billing_currency") @db.Char(3)
-  status                 String    @default("pending") @db.VarChar(20)
-  verificationStatus     String    @default("not_verified") @map("verification_status") @db.VarChar(20)
-  verificationComputedAt DateTime? @map("verification_computed_at") @db.Timestamptz(6)
-  verifiedAt             DateTime? @map("verified_at") @db.Timestamptz(6)
-  verificationExpiresAt  DateTime? @map("verification_expires_at") @db.Timestamptz(6)
+  id                      String    @id @default(uuid()) @db.Uuid
+  publicId                String    @unique @map("public_id") @db.VarChar(32)
+  legalName               String?   @map("legal_name") @db.VarChar(255)
+  tradeName               String    @map("trade_name") @db.VarChar(200)
+  slug                    String    @unique @db.VarChar(180)
+  taxId                   String?   @map("tax_id") @db.VarChar(50)
+  description             String?   @db.Text
+  presentationUrl         String?   @map("presentation_url") @db.VarChar(500)
+  logoUrl                 String?   @map("logo_url") @db.VarChar(500)
+  coverUrl                String?   @map("cover_url") @db.VarChar(500)
+  website                 String?   @db.VarChar(255)
+  email                   String?   @db.VarChar(255)
+  phone                   String?   @db.VarChar(50)
+  sectorId                String?   @map("sector_id") @db.Uuid
+  countryId               String?   @map("country_id") @db.Uuid
+  locale                  String    @default("es") @db.VarChar(10)
+  billingCurrency         String    @default("EUR") @map("billing_currency") @db.Char(3)
+  status                  String    @default("pending") @db.VarChar(20)
+  verificationStatus      String    @default("not_verified") @map("verification_status") @db.VarChar(20)
+  verificationComputedAt  DateTime? @map("verification_computed_at") @db.Timestamptz(6)
+  verifiedAt              DateTime? @map("verified_at") @db.Timestamptz(6)
+  verificationExpiresAt   DateTime? @map("verification_expires_at") @db.Timestamptz(6)
   // Fecha de caducidad para la que ya se envió el recordatorio de renovación.
   // Evita duplicados; al renovar cambia la caducidad y se vuelve a enviar.
   verificationReminderFor DateTime? @map("verification_reminder_for") @db.Timestamptz(6)
-  isActive               Boolean   @default(true) @map("is_active")
-  isPublic               Boolean   @default(false) @map("is_public")
-  allowContact           Boolean   @default(false) @map("allow_contact")
-  hideLowRatings         Boolean   @default(false) @map("hide_low_ratings")
+  isActive                Boolean   @default(true) @map("is_active")
+  isPublic                Boolean   @default(false) @map("is_public")
+  allowContact            Boolean   @default(false) @map("allow_contact")
+  hideLowRatings          Boolean   @default(false) @map("hide_low_ratings")
   // Avisos al publicarse una reseña (en la app y por correo a los responsables).
-  notifyNewReviews       Boolean   @default(true) @map("notify_new_reviews")
-  notifyNegativeReviews  Boolean   @default(true) @map("notify_negative_reviews")
-  metadata               Json      @default("{}") @db.JsonB
-  createdAt              DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
-  updatedAt              DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
-  deletedAt              DateTime? @map("deleted_at") @db.Timestamptz(6)
-  createdBy              String?   @map("created_by") @db.Uuid
-  updatedBy              String?   @map("updated_by") @db.Uuid
-  deletedBy              String?   @map("deleted_by") @db.Uuid
+  notifyNewReviews        Boolean   @default(true) @map("notify_new_reviews")
+  notifyNegativeReviews   Boolean   @default(true) @map("notify_negative_reviews")
+  metadata                Json      @default("{}") @db.JsonB
+  createdAt               DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt               DateTime  @updatedAt @map("updated_at") @db.Timestamptz(6)
+  deletedAt               DateTime? @map("deleted_at") @db.Timestamptz(6)
+  createdBy               String?   @map("created_by") @db.Uuid
+  updatedBy               String?   @map("updated_by") @db.Uuid
+  deletedBy               String?   @map("deleted_by") @db.Uuid
 
   users              User[]                   @relation("UserDefaultOrg")
   roles              Role[]
@@ -827,6 +827,7 @@ model Plan {
   updatedAt    DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
 
   subscriptions Subscription[]
+  payments      Payment[]
 
   @@index([isActive, sortOrder])
   @@map("plans")
@@ -882,24 +883,30 @@ model SubscriptionEvent {
 }
 
 model Payment {
-  id             String    @id @default(uuid()) @db.Uuid
-  organizationId String    @map("organization_id") @db.Uuid
-  subscriptionId String?   @map("subscription_id") @db.Uuid
-  amount         Decimal   @db.Decimal(10, 2)
-  currency       String    @default("EUR") @db.Char(3)
+  id                String    @id @default(uuid()) @db.Uuid
+  organizationId    String    @map("organization_id") @db.Uuid
+  subscriptionId    String?   @map("subscription_id") @db.Uuid
+  amount            Decimal   @db.Decimal(10, 2)
+  currency          String    @default("EUR") @db.Char(3)
   // paid | pending | failed | refunded
-  status         String    @default("paid") @db.VarChar(20)
-  // manual | card | transfer | other
-  method         String    @default("manual") @db.VarChar(20)
-  reference      String?   @db.VarChar(120)
-  periodStart    DateTime? @map("period_start") @db.Date
-  periodEnd      DateTime? @map("period_end") @db.Date
-  paidAt         DateTime? @map("paid_at") @db.Timestamptz(6)
-  createdBy      String?   @map("created_by") @db.Uuid
-  createdAt      DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  status            String    @default("paid") @db.VarChar(20)
+  // manual | card | transfer | paypal | other
+  method            String    @default("manual") @db.VarChar(20)
+  // Con method = paypal: id de la orden de PayPal (único, índice parcial en SQL).
+  reference         String?   @db.VarChar(120)
+  // Plan y ciclo contratados con este pago (pagos online).
+  planId            String?   @map("plan_id") @db.Uuid
+  billingCycle      String?   @map("billing_cycle") @db.VarChar(20)
+  providerCaptureId String?   @unique @map("provider_capture_id") @db.VarChar(120)
+  periodStart       DateTime? @map("period_start") @db.Date
+  periodEnd         DateTime? @map("period_end") @db.Date
+  paidAt            DateTime? @map("paid_at") @db.Timestamptz(6)
+  createdBy         String?   @map("created_by") @db.Uuid
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
 
   organization Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   subscription Subscription? @relation(fields: [subscriptionId], references: [id], onDelete: SetNull)
+  plan         Plan?         @relation(fields: [planId], references: [id], onDelete: SetNull)
 
   @@index([organizationId, createdAt])
   @@index([status, createdAt])

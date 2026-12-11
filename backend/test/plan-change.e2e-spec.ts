@@ -54,8 +54,9 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
       data: {
         code: 'pro-test',
         name: 'Pro Test',
-        priceMonthly: 25,
-        priceYearly: 250,
+        // Sin precio: los planes de pago se contratan con PayPal (paypal-checkout.e2e).
+        priceMonthly: 0,
+        priceYearly: 0,
         userLimit: 1,
         reviewLimit: 100,
       },
@@ -92,15 +93,9 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
   });
 
   it('permite cambiar de plan tras ajustar el uso', async () => {
-    const invitations = await http()
-      .get(`${TENANT}/invitations`)
-      .set(auth())
-      .expect(200);
+    const invitations = await http().get(`${TENANT}/invitations`).set(auth()).expect(200);
     const invitationId = invitations.body.invitations[0].id as string;
-    await http()
-      .delete(`${TENANT}/invitations/${invitationId}`)
-      .set(auth())
-      .expect(200);
+    await http().delete(`${TENANT}/invitations/${invitationId}`).set(auth()).expect(200);
 
     const changed = await http()
       .post(`${TENANT}/subscription/change`)
@@ -117,6 +112,25 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
       where: { organizationId: orgId, type: 'plan_changed' },
     });
     expect(events.length).toBeGreaterThan(0);
+  });
+
+  it('no permite activar un plan de pago sin pagar', async () => {
+    const paid = await prisma.plan.create({
+      data: { code: 'paid-test', name: 'Paid Test', priceMonthly: 30, priceYearly: 300 },
+    });
+    const response = await http()
+      .post(`${TENANT}/subscription/change`)
+      .set(auth())
+      .send({ planId: paid.id })
+      .expect(400);
+    expect(response.body.message).toContain('PayPal');
+
+    // Sin credenciales de PayPal el checkout responde 503.
+    await http()
+      .post(`${TENANT}/subscription/checkout`)
+      .set(auth())
+      .send({ planId: paid.id, billingCycle: 'monthly' })
+      .expect(503);
   });
 
   it('solo el propietario o un administrador pueden cambiar el plan', async () => {

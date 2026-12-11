@@ -12,7 +12,8 @@ test.describe('Cambio de plan de la empresa', () => {
     await createPlan({
       code: `plan-e2e-${stamp}`,
       name: planName,
-      priceMonthly: 29,
+      // Gratuito: los planes de pago se contratan con PayPal.
+      priceMonthly: 0,
       userLimit: 10,
       reviewLimit: 1000,
     });
