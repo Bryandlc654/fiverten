@@ -18,6 +18,7 @@ import { PrismaService } from '../prisma/prisma.service';
 import { ModerationService } from '../reviews/moderation.service';
 import type { ReviewStatus } from '../reviews/reviews.mappers';
 import { ReviewStatsService } from '../reviews/stats.service';
+import { likeSafe } from '../common/search';
 import { AdminUpdateOrganizationDto } from './dto/admin-update-organization.dto';
 import { AdminUpdateUserDto } from './dto/admin-update-user.dto';
 import { CreateOrganizationDto } from './dto/create-organization.dto';
@@ -102,10 +103,10 @@ export class AdminService {
     }
     if (search) {
       where.OR = [
-        { tradeName: { contains: search, mode: 'insensitive' } },
-        { legalName: { contains: search, mode: 'insensitive' } },
-        { publicId: { contains: search, mode: 'insensitive' } },
-        { slug: { contains: search, mode: 'insensitive' } },
+        { tradeName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { legalName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { publicId: { contains: likeSafe(search), mode: 'insensitive' } },
+        { slug: { contains: likeSafe(search), mode: 'insensitive' } },
       ];
     }
 
@@ -374,10 +375,10 @@ export class AdminService {
     const where: Prisma.UserWhereInput = { deletedAt: null };
     if (search) {
       where.OR = [
-        { email: { contains: search, mode: 'insensitive' } },
-        { username: { contains: search, mode: 'insensitive' } },
-        { firstName: { contains: search, mode: 'insensitive' } },
-        { lastName: { contains: search, mode: 'insensitive' } },
+        { email: { contains: likeSafe(search), mode: 'insensitive' } },
+        { username: { contains: likeSafe(search), mode: 'insensitive' } },
+        { firstName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { lastName: { contains: likeSafe(search), mode: 'insensitive' } },
       ];
     }
 
