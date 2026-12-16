@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import DashboardShell from '../../../components/DashboardShell';
+import PaypalSettings from '../../../components/admin/PaypalSettings';
 import Pagination from '../../../components/ui/Pagination';
 import Modal from '../../../components/ui/Modal';
 import { Alert, Field, inputClass } from '../../../components/ui';
@@ -35,7 +36,7 @@ const METHOD_LABELS: Record<string, string> = {
   other: 'Otro',
 };
 
-type Tab = 'overview' | 'plans' | 'subscriptions' | 'payments';
+type Tab = 'overview' | 'plans' | 'subscriptions' | 'payments' | 'paypal';
 
 export default function AdminBillingPage() {
   const { isSuperAdmin, isLoading } = useAuth();
@@ -185,6 +186,7 @@ export default function AdminBillingPage() {
                   ['plans', 'Planes'],
                   ['subscriptions', 'Suscripciones'],
                   ['payments', 'Pagos'],
+                  ['paypal', 'PayPal'],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -466,6 +468,8 @@ export default function AdminBillingPage() {
               )}
             </div>
           )}
+
+          {tab === 'paypal' && <PaypalSettings />}
 
           {(tab === 'subscriptions' || tab === 'payments') && (
             <Pagination summary={`${total} registros`} page={page} pages={pages} onPage={setPage} />

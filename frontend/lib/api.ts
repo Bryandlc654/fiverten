@@ -870,6 +870,18 @@ export interface CompanySubscription {
   checkout?: { provider: 'paypal'; enabled: boolean; environment: 'sandbox' | 'live' };
 }
 
+/** Credenciales de PayPal vistas por el super admin (el secreto nunca llega). */
+export interface PaypalConfig {
+  source: 'panel' | 'env' | 'none';
+  enabled: boolean;
+  environment: 'sandbox' | 'live';
+  clientId: string;
+  hasSecret: boolean;
+  webhookId: string;
+  brandName: string;
+  updatedAt: string | null;
+}
+
 export interface CheckoutStart {
   orderId: string;
   approveUrl: string;
@@ -2537,6 +2549,24 @@ export const api = {
   // Membresías, suscripciones y pagos (super admin)
   adminBillingStats(): Promise<BillingStats> {
     return request<BillingStats>('/admin/billing/stats');
+  },
+  adminGetPaypalConfig(): Promise<PaypalConfig> {
+    return request<PaypalConfig>('/admin/billing/paypal');
+  },
+  adminSavePaypalConfig(payload: {
+    environment: PaypalConfig['environment'];
+    clientId: string;
+    clientSecret?: string;
+    webhookId?: string;
+    brandName?: string;
+  }): Promise<PaypalConfig> {
+    return request<PaypalConfig>('/admin/billing/paypal', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  adminDeletePaypalConfig(): Promise<PaypalConfig> {
+    return request<PaypalConfig>('/admin/billing/paypal', { method: 'DELETE' });
   },
   adminListPlans(): Promise<{ plans: AdminPlan[] }> {
     return request<{ plans: AdminPlan[] }>('/admin/plans');

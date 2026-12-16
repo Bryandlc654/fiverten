@@ -1,7 +1,9 @@
 import {
+  BadRequestException,
   Body,
   Controller,
   DefaultValuePipe,
+  Delete,
   ForbiddenException,
   Get,
   Header,
@@ -27,13 +29,15 @@ import { PlatformAdminGuard } from '../auth/guards/platform-admin.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { BillingService } from './billing.service';
 import { PaypalCheckoutService } from './paypal-checkout.service';
-import type { PaypalWebhookEvent } from './paypal.service';
+import { PaypalConfigService } from './paypal-config.service';
+import { PaypalService, type PaypalWebhookEvent } from './paypal.service';
 import {
   CancelSubscriptionDto,
   CaptureCheckoutDto,
   ChangePlanDto,
   CheckoutDto,
   CreatePaymentDto,
+  PaypalConfigDto,
   PlanDto,
   UpdatePaymentDto,
   UpdatePlanDto,
@@ -130,6 +134,59 @@ export class AdminBillingController {
   }
 }
 
+/** Credenciales de PayPal. El secreto se puede escribir, pero nunca se devuelve. */
+@Controller('admin/billing/paypal')
+@UseGuards(JwtAuthGuard, StaffMfaGuard, PlatformAdminGuard)
+@PlatformAdmin()
+export class AdminPaypalController {
+  constructor(
+    private readonly settings: PaypalConfigService,
+    private readonly paypal: PaypalService,
+  ) {}
+
+  @Get()
+  async get() {
+    const { clientSecret, ...config } = await this.settings.current();
+    return {
+      ...config,
+      hasSecret: Boolean(clientSecret),
+      enabled: Boolean(config.clientId && clientSecret),
+    };
+  }
+
+  /** Comprueba las credenciales con PayPal y, solo si son válidas, las guarda. */
+  @Put()
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async save(@CurrentUser('userId') userId: string, @Body() dto: PaypalConfigDto) {
+    const current = await this.settings.current();
+    const sameApp = current.clientId === dto.clientId && current.environment === dto.environment;
+    const clientSecret = dto.clientSecret || (sameApp ? current.clientSecret : '');
+    if (!clientSecret) {
+      throw new BadRequestException('Indica el Secret de la app de PayPal');
+    }
+    if (dto.environment === 'live' && !dto.webhookId) {
+      throw new BadRequestException('El Webhook ID es obligatorio para cobrar en real (Live)');
+    }
+    const credentials = {
+      environment: dto.environment,
+      clientId: dto.clientId,
+      clientSecret,
+      webhookId: dto.webhookId ?? '',
+      brandName: dto.brandName || 'FIVERTEN',
+    };
+    await this.paypal.verifyCredentials(credentials);
+    await this.settings.save(credentials, userId);
+    return this.get();
+  }
+
+  /** Borra las credenciales del panel (vuelve a las del servidor, si las hay). */
+  @Delete()
+  async clear(@CurrentUser('userId') userId: string) {
+    await this.settings.clear(userId);
+    return this.get();
+  }
+}
+
 @Controller('organizations/me')
 @UseGuards(JwtAuthGuard, RolesGuard)
 export class CompanyBillingController {
@@ -139,8 +196,11 @@ export class CompanyBillingController {
   ) {}
 
   @Get('subscription')
-  subscription(@CurrentUser('organizationId') orgId: string | null) {
-    return this.billing.companySubscription(this.requireOrg(orgId), this.checkout.publicConfig());
+  async subscription(@CurrentUser('organizationId') orgId: string | null) {
+    return this.billing.companySubscription(
+      this.requireOrg(orgId),
+      await this.checkout.publicConfig(),
+    );
   }
 
   /** Crea la orden de PayPal y devuelve el enlace al que redirigir al comprador. */

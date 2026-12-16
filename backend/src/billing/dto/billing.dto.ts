@@ -1,4 +1,4 @@
-import { Type } from 'class-transformer';
+import { Transform, Type } from 'class-transformer';
 import {
   IsBoolean,
   IsDateString,
@@ -240,4 +240,36 @@ export class UpdatePaymentDto {
   @IsOptional()
   @IsIn(PAYMENT_STATUSES)
   status?: (typeof PAYMENT_STATUSES)[number];
+}
+
+const trimmed = () =>
+  Transform(({ value }: { value: unknown }) => (typeof value === 'string' ? value.trim() : value));
+
+export class PaypalConfigDto {
+  @IsIn(['sandbox', 'live'], { message: 'El entorno debe ser sandbox o live' })
+  environment!: 'sandbox' | 'live';
+
+  @trimmed()
+  @IsString()
+  @Matches(/^[\w-]{10,200}$/, { message: 'El Client ID no es válido' })
+  clientId!: string;
+
+  // Vacío u omitido: se conserva el secreto guardado.
+  @IsOptional()
+  @trimmed()
+  @IsString()
+  @Matches(/^([\w-]{10,200})?$/, { message: 'El Secret no es válido' })
+  clientSecret?: string;
+
+  @IsOptional()
+  @trimmed()
+  @IsString()
+  @Matches(/^([\w-]{5,60})?$/, { message: 'El Webhook ID no es válido' })
+  webhookId?: string;
+
+  @IsOptional()
+  @trimmed()
+  @IsString()
+  @MaxLength(127)
+  brandName?: string;
 }

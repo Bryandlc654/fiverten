@@ -62,7 +62,7 @@ describe('FIVERTEN pagos con PayPal (e2e)', () => {
     const mail = app.get(MailService);
     jest.spyOn(mail, 'sendEmailVerification').mockResolvedValue(undefined);
 
-    jest.spyOn(PaypalService.prototype, 'enabled', 'get').mockReturnValue(true);
+    jest.spyOn(PaypalService.prototype, 'isEnabled').mockResolvedValue(true);
     jest.spyOn(PaypalService.prototype, 'createOrder').mockImplementation(async (input) => {
       orderSeq += 1;
       const id = `ORDER${String(orderSeq).padStart(6, '0')}`;

@@ -41,11 +41,11 @@ export class PaypalCheckoutService {
   ) {}
 
   /** Datos públicos para que el frontend muestre (o no) el pago con PayPal. */
-  publicConfig() {
+  async publicConfig() {
     return {
       provider: 'paypal' as const,
-      enabled: this.paypal.enabled,
-      environment: this.paypal.environment,
+      enabled: await this.paypal.isEnabled(),
+      environment: await this.paypal.environment(),
     };
   }
 
@@ -53,7 +53,7 @@ export class PaypalCheckoutService {
   // 1) Crear la orden y devolver el enlace de aprobación de PayPal
   // ---------------------------------------------------------------------------
   async startCheckout(orgId: string, userId: string, planId: string, cycle: BillingCycle) {
-    this.paypal.assertEnabled();
+    await this.paypal.assertEnabled();
 
     const { payment, plan } = await this.prisma.withContext({ orgId, userId }, async (tx) => {
       const plan = await tx.plan.findFirst({
@@ -133,7 +133,7 @@ export class PaypalCheckoutService {
   // 2) El comprador vuelve de PayPal: capturar y activar el plan
   // ---------------------------------------------------------------------------
   async captureCheckout(orgId: string, orderId: string): Promise<CheckoutResult> {
-    this.paypal.assertEnabled();
+    await this.paypal.assertEnabled();
     const payment = await this.prisma.withContext({ orgId }, (tx) =>
       tx.payment.findFirst({
         where: { organizationId: orgId, method: 'paypal', reference: orderId },
