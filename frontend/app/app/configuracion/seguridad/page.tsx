@@ -209,7 +209,7 @@ export default function SecurityPage() {
 
   return (
     <DashboardShell
-      active="users"
+      active="security"
       title="Seguridad de la cuenta"
       subtitle="Contraseña y sesiones abiertas"
     >

@@ -1,6 +1,7 @@
 import { Controller, Get, Header, NotFoundException, Param, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import sharp from 'sharp';
+import { isOrganizationSuspended } from '../common/organization-status';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   effectiveVerificationStatus,
@@ -102,6 +103,8 @@ export class SealController {
         },
         select: {
           tradeName: true,
+          status: true,
+          isActive: true,
           verificationStatus: true,
           verificationExpiresAt: true,
         },
@@ -111,7 +114,8 @@ export class SealController {
       throw new NotFoundException('Sello no encontrado');
     }
 
-    const status = effectiveVerificationStatus(org);
+    // El sello de una empresa suspendida no puede avalarla en otras webs.
+    const status = isOrganizationSuspended(org) ? 'not_verified' : effectiveVerificationStatus(org);
     const svg = sealSvg({
       name: org.tradeName,
       status,

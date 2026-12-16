@@ -14,14 +14,17 @@ import {
   Query,
   UseGuards,
 } from '@nestjs/common';
+import { AllowSuspended } from '../auth/decorators/allow-suspended.decorator';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
+import { StaffMfaGuard } from '../auth/guards/staff-mfa.guard';
 import { CreateTicketDto, TicketMessageDto, UpdateTicketDto } from './dto/support.dto';
 import { SupportStaffGuard } from './support.guard';
 import { SupportService } from './support.service';
 
 @Controller('organizations/me/tickets')
 @UseGuards(JwtAuthGuard)
+@AllowSuspended()
 export class CompanySupportController {
   constructor(private readonly support: SupportService) {}
 
@@ -90,7 +93,7 @@ export class CompanySupportController {
 }
 
 @Controller('support')
-@UseGuards(JwtAuthGuard, SupportStaffGuard)
+@UseGuards(JwtAuthGuard, StaffMfaGuard, SupportStaffGuard)
 export class SupportStaffController {
   constructor(private readonly support: SupportService) {}
 

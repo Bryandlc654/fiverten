@@ -1,4 +1,5 @@
 import { IsOptional, IsString, Matches, MaxLength } from 'class-validator';
+import { IsOwnMediaUrl } from '../../common/url-rules';
 
 /** Datos que el propio usuario puede editar desde su perfil. */
 export class UpdateProfileDto {
@@ -27,5 +28,6 @@ export class UpdateProfileDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @IsOwnMediaUrl()
   avatarUrl?: string | null;
 }

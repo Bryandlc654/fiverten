@@ -1,7 +1,7 @@
 'use client';
 
 import { useRouter, useSearchParams } from 'next/navigation';
-import { Suspense, useCallback, useEffect, useState } from 'react';
+import { Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import DashboardShell from '../../components/DashboardShell';
 import OrganizationsTable from '../../components/admin/OrganizationsTable';
 import Pagination from '../../components/ui/Pagination';
@@ -21,6 +21,17 @@ import { useAuth } from '../../lib/auth-context';
 type Tab = 'organizations' | 'users';
 
 const PAGE_SIZE = 20;
+const SEARCH_DELAY_MS = 300;
+
+/** Devuelve el valor tras `delay` ms sin cambios (evita una petición por tecla). */
+function useDebounced<T>(value: T, delay: number): T {
+  const [debounced, setDebounced] = useState(value);
+  useEffect(() => {
+    const timer = setTimeout(() => setDebounced(value), delay);
+    return () => clearTimeout(timer);
+  }, [value, delay]);
+  return debounced;
+}
 
 export default function AdminPage() {
   return (
@@ -40,7 +51,8 @@ function AdminContent() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { isSuperAdmin, isLoading } = useAuth();
-  const [tab, setTab] = useState<Tab>('organizations');
+  // La pestaña vive en la URL: sobrevive a recargar y el menú lateral la cambia.
+  const tab: Tab = searchParams.get('tab') === 'users' ? 'users' : 'organizations';
   const [stats, setStats] = useState<PlatformStats | null>(null);
   const [billing, setBilling] = useState<BillingStats | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -49,18 +61,22 @@ function AdminContent() {
   const [orgTotal, setOrgTotal] = useState(0);
   const [orgPage, setOrgPage] = useState(1);
   const [orgSearch, setOrgSearch] = useState('');
+  const orgQuery = useDebounced(orgSearch.trim(), SEARCH_DELAY_MS);
+  const orgRequest = useRef(0);
   const [orgLoading, setOrgLoading] = useState(true);
 
   const [users, setUsers] = useState<AdminUser[]>([]);
   const [userTotal, setUserTotal] = useState(0);
   const [userPage, setUserPage] = useState(1);
   const [userSearch, setUserSearch] = useState('');
+  const userQuery = useDebounced(userSearch.trim(), SEARCH_DELAY_MS);
+  const userRequest = useRef(0);
   const [userLoading, setUserLoading] = useState(true);
   const [busyUserId, setBusyUserId] = useState<string | null>(null);
 
-  useEffect(() => {
-    setTab(searchParams.get('tab') === 'users' ? 'users' : 'organizations');
-  }, [searchParams]);
+  function selectTab(next: Tab) {
+    if (next !== tab) router.replace(`/admin?tab=${next}`, { scroll: false });
+  }
 
   useEffect(() => {
     if (!isLoading && !isSuperAdmin) {
@@ -80,33 +96,49 @@ function AdminContent() {
       );
   }, [isSuperAdmin]);
 
+  // Solo se aplica la respuesta de la última petición: una búsqueda lenta
+  // anterior no puede pisar el resultado de la actual.
   const loadOrgs = useCallback(() => {
+    const request = ++orgRequest.current;
     setOrgLoading(true);
     api
       .adminListOrganizations({
         page: orgPage,
         pageSize: PAGE_SIZE,
-        search: orgSearch || undefined,
+        search: orgQuery || undefined,
       })
       .then((data) => {
+        if (request !== orgRequest.current) return;
         setOrgs(data.items);
         setOrgTotal(data.total);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Error al cargar empresas'))
-      .finally(() => setOrgLoading(false));
-  }, [orgPage, orgSearch]);
+      .catch((err) => {
+        if (request !== orgRequest.current) return;
+        setError(err instanceof ApiError ? err.message : 'Error al cargar empresas');
+      })
+      .finally(() => {
+        if (request === orgRequest.current) setOrgLoading(false);
+      });
+  }, [orgPage, orgQuery]);
 
   const loadUsers = useCallback(() => {
+    const request = ++userRequest.current;
     setUserLoading(true);
     api
-      .adminListUsers({ page: userPage, pageSize: PAGE_SIZE, search: userSearch || undefined })
+      .adminListUsers({ page: userPage, pageSize: PAGE_SIZE, search: userQuery || undefined })
       .then((data) => {
+        if (request !== userRequest.current) return;
         setUsers(data.items);
         setUserTotal(data.total);
       })
-      .catch((err) => setError(err instanceof ApiError ? err.message : 'Error al cargar usuarios'))
-      .finally(() => setUserLoading(false));
-  }, [userPage, userSearch]);
+      .catch((err) => {
+        if (request !== userRequest.current) return;
+        setError(err instanceof ApiError ? err.message : 'Error al cargar usuarios');
+      })
+      .finally(() => {
+        if (request === userRequest.current) setUserLoading(false);
+      });
+  }, [userPage, userQuery]);
 
   useEffect(() => {
     if (isSuperAdmin && tab === 'organizations') loadOrgs();
@@ -163,7 +195,7 @@ function AdminContent() {
             <div className="flex gap-1 rounded-lg bg-slate-100 p-1 text-sm font-medium">
               <button
                 type="button"
-                onClick={() => setTab('organizations')}
+                onClick={() => selectTab('organizations')}
                 className={`rounded-md px-4 py-1.5 transition ${
                   tab === 'organizations' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
                 }`}
@@ -172,7 +204,7 @@ function AdminContent() {
               </button>
               <button
                 type="button"
-                onClick={() => setTab('users')}
+                onClick={() => selectTab('users')}
                 className={`rounded-md px-4 py-1.5 transition ${
                   tab === 'users' ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500'
                 }`}

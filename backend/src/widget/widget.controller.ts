@@ -1,6 +1,7 @@
 import { Controller, Get, Header, Param } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Throttle } from '@nestjs/throttler';
+import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { effectiveVerificationStatus } from '../verification/verification-status';
 
@@ -22,6 +23,7 @@ export class WidgetController {
   constructor(
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
+    private readonly billing: BillingService,
   ) {}
 
   @Get(':file')
@@ -57,6 +59,12 @@ export class WidgetController {
 
     if (!org) {
       return '/* FIVERTEN: empresa no disponible */';
+    }
+    const included = await this.prisma.withContext({ isPlatformAdmin: true }, (tx) =>
+      this.billing.hasFeature(tx, org.id, 'widgets'),
+    );
+    if (!included) {
+      return '/* FIVERTEN: el plan de la empresa no incluye el widget */';
     }
 
     const grouped = await this.prisma.withContext({}, (tx) =>

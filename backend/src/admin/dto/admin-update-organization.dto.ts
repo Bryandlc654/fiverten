@@ -3,6 +3,7 @@ import {
   ORGANIZATION_DESCRIPTION_MAX_LENGTH,
   ORGANIZATION_DESCRIPTION_MAX_MESSAGE,
 } from '../../organizations/organization.constants';
+import { IsOwnMediaUrl, IsWebsite } from '../../common/url-rules';
 
 export const ORGANIZATION_STATUSES = ['pending', 'active', 'suspended', 'inactive'] as const;
 export const VERIFICATION_STATUSES = [
@@ -42,6 +43,7 @@ export class AdminUpdateOrganizationDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
+  @IsWebsite()
   website?: string;
 
   @IsOptional()
@@ -54,6 +56,7 @@ export class AdminUpdateOrganizationDto {
   @IsOptional()
   @IsString()
   @MaxLength(500)
+  @IsOwnMediaUrl()
   logoUrl?: string;
 
   @IsOptional()

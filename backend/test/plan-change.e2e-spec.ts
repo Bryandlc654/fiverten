@@ -18,7 +18,8 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
   let http: () => HttpAgent;
   let ownerToken: string;
   let orgId: string;
-  let proPlanId: string;
+  let freePlanId: string;
+  let customPlanId: string;
 
   const auth = () => ({ Authorization: `Bearer ${ownerToken}` });
 
@@ -48,19 +49,20 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
         reviewLimit: 100,
       },
     });
-    expect(free.code).toBe('free');
+    freePlanId = free.id;
 
-    const pro = await prisma.plan.create({
+    const custom = await prisma.plan.create({
       data: {
-        code: 'pro-test',
-        name: 'Pro Test',
-        priceMonthly: 25,
-        priceYearly: 250,
-        userLimit: 1,
-        reviewLimit: 100,
+        // Sin precio pero no gratuito: solo lo asigna el super admin (como Enterprise).
+        code: 'custom-test',
+        name: 'Custom Test',
+        priceMonthly: 0,
+        priceYearly: 0,
+        userLimit: null,
+        reviewLimit: null,
       },
     });
-    proPlanId = pro.id;
+    customPlanId = custom.id;
 
     const registered = await http()
       .post(`${AUTH}/register`)
@@ -82,41 +84,92 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
     await app.close();
   });
 
-  it('bloquea el cambio si el nuevo plan no cubre los usuarios actuales', async () => {
+  it('no permite activar por su cuenta un plan a medida con precio 0', async () => {
     const response = await http()
       .post(`${TENANT}/subscription/change`)
       .set(auth())
-      .send({ planId: proPlanId })
+      .send({ planId: customPlanId })
+      .expect(400);
+    expect(response.body.message).toContain('a medida');
+
+    const current = await http().get(`${TENANT}/subscription`).set(auth()).expect(200);
+    expect(current.body.plan.code).toBe('free');
+  });
+
+  it('el super admin sí puede asignar el plan a medida', async () => {
+    await prisma.user.create({
+      data: {
+        email: 'root-plan@fiverten.test',
+        username: 'root-plan',
+        passwordHash: await hashPassword(PASSWORD),
+        isActive: true,
+        isSuperAdmin: true,
+        isFivertenStaff: true,
+      },
+    });
+    const login = await http()
+      .post(`${AUTH}/login`)
+      .send({ email: 'root-plan@fiverten.test', password: PASSWORD })
+      .expect(200);
+    await http()
+      .put(`/api/admin/organizations/${orgId}/subscription`)
+      .set('Authorization', `Bearer ${login.body.accessToken}`)
+      .send({ planId: customPlanId })
+      .expect(200);
+
+    const current = await http().get(`${TENANT}/subscription`).set(auth()).expect(200);
+    expect(current.body.plan.code).toBe('custom-test');
+  });
+
+  it('bloquea la vuelta a Free si no cubre los usuarios actuales', async () => {
+    await prisma.plan.update({ where: { id: freePlanId }, data: { userLimit: 1 } });
+    const response = await http()
+      .post(`${TENANT}/subscription/change`)
+      .set(auth())
+      .send({ planId: freePlanId })
       .expect(400);
     expect(response.body.message).toContain('usuarios');
   });
 
-  it('permite cambiar de plan tras ajustar el uso', async () => {
-    const invitations = await http()
-      .get(`${TENANT}/invitations`)
-      .set(auth())
-      .expect(200);
+  it('permite volver a Free tras ajustar el uso', async () => {
+    const invitations = await http().get(`${TENANT}/invitations`).set(auth()).expect(200);
     const invitationId = invitations.body.invitations[0].id as string;
-    await http()
-      .delete(`${TENANT}/invitations/${invitationId}`)
-      .set(auth())
-      .expect(200);
+    await http().delete(`${TENANT}/invitations/${invitationId}`).set(auth()).expect(200);
 
     const changed = await http()
       .post(`${TENANT}/subscription/change`)
       .set(auth())
-      .send({ planId: proPlanId })
+      .send({ planId: freePlanId })
       .expect(200);
-    expect(changed.body.plan).toMatchObject({ code: 'pro-test' });
+    expect(changed.body.plan).toMatchObject({ code: 'free' });
     expect(changed.body.status).toBe('active');
 
     const current = await http().get(`${TENANT}/subscription`).set(auth()).expect(200);
-    expect(current.body.plan.code).toBe('pro-test');
+    expect(current.body.plan.code).toBe('free');
 
     const events = await prisma.subscriptionEvent.findMany({
-      where: { organizationId: orgId, type: 'plan_changed' },
+      where: { organizationId: orgId, type: 'plan_changed', toPlanId: freePlanId },
     });
     expect(events.length).toBeGreaterThan(0);
+  });
+
+  it('no permite activar un plan de pago sin pagar', async () => {
+    const paid = await prisma.plan.create({
+      data: { code: 'paid-test', name: 'Paid Test', priceMonthly: 30, priceYearly: 300 },
+    });
+    const response = await http()
+      .post(`${TENANT}/subscription/change`)
+      .set(auth())
+      .send({ planId: paid.id })
+      .expect(400);
+    expect(response.body.message).toContain('PayPal');
+
+    // Sin credenciales de PayPal el checkout responde 503.
+    await http()
+      .post(`${TENANT}/subscription/checkout`)
+      .set(auth())
+      .send({ planId: paid.id, billingCycle: 'monthly' })
+      .expect(503);
   });
 
   it('solo el propietario o un administrador pueden cambiar el plan', async () => {
@@ -149,7 +202,7 @@ describe('FIVERTEN cambio de plan autoservicio (e2e)', () => {
     await http()
       .post(`${TENANT}/subscription/change`)
       .set('Authorization', `Bearer ${login.body.accessToken}`)
-      .send({ planId: proPlanId })
+      .send({ planId: freePlanId })
       .expect(403);
   });
 });

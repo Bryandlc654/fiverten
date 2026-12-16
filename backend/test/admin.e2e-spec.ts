@@ -67,6 +67,47 @@ describe('FIVERTEN Panel de administración (e2e)', () => {
     expect(response.body.users.admins).toBe(1);
   });
 
+  it('un id que no es UUID da 404, no un error interno', async () => {
+    for (const path of [
+      '/api/admin/organizations/no-es-uuid',
+      '/api/admin/organizations/no-es-uuid/stats',
+      '/api/admin/organizations/no-es-uuid/reviews',
+    ]) {
+      const response = await http()
+        .get(path)
+        .set('Authorization', `Bearer ${adminToken}`)
+        .expect(404);
+      expect(response.body.message).toBe('Empresa no encontrada');
+    }
+    await http()
+      .patch('/api/admin/users/no-es-uuid')
+      .set('Authorization', `Bearer ${adminToken}`)
+      .send({ isActive: true })
+      .expect(404);
+  });
+
+  it('la búsqueda trata % y _ como texto, no como comodines', async () => {
+    for (const tradeName of ['Comodin Uno', 'Rebajas 100%']) {
+      await http()
+        .post('/api/admin/organizations')
+        .set('Authorization', `Bearer ${adminToken}`)
+        .send({ tradeName })
+        .expect(201);
+    }
+    const search = async (term: string) =>
+      (
+        await http()
+          .get('/api/admin/organizations')
+          .query({ search: term })
+          .set('Authorization', `Bearer ${adminToken}`)
+          .expect(200)
+      ).body.items.map((org: { tradeName: string }) => org.tradeName);
+
+    expect(await search('%')).toEqual(['Rebajas 100%']);
+    expect(await search('_')).toEqual([]);
+    expect(await search('100%')).toEqual(['Rebajas 100%']);
+  });
+
   it('ya no acepta fijar la contraseña del propietario', async () => {
     await http()
       .post('/api/admin/organizations')

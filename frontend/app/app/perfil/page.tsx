@@ -234,11 +234,12 @@ export default function CompanyPage() {
     try {
       const payload: Record<string, unknown> = { tradeName: form.tradeName.trim() };
       if (nextSlug !== org?.slug) payload.slug = nextSlug;
-      if (form.legalName.trim()) payload.legalName = form.legalName.trim();
-      if (form.taxId.trim()) payload.taxId = form.taxId.trim();
-      if (form.email.trim()) payload.email = form.email.trim();
-      if (form.phone.trim()) payload.phone = form.phone.trim();
-      if (form.website.trim()) payload.website = form.website.trim();
+      // Un campo vaciado se envía como null para que se borre.
+      payload.legalName = form.legalName.trim() || null;
+      payload.taxId = form.taxId.trim() || null;
+      payload.email = form.email.trim() || null;
+      payload.phone = form.phone.trim() || null;
+      payload.website = form.website.trim() || null;
       payload.description = form.description.trim();
       const presentationUrl = form.presentationUrl.trim() || null;
       // Solo se envía si cambia: evita que un backend sin desplegar la rechace.

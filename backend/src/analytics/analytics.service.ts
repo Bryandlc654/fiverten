@@ -1,4 +1,5 @@
 import { Injectable } from '@nestjs/common';
+import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../prisma/prisma.service';
 import type { PublicAnalyticsEvent, TrackAnalyticsEventDto } from './dto/analytics.dto';
 
@@ -79,7 +80,10 @@ function normalizeSource(source: string | undefined, referrer?: string): string 
 
 @Injectable()
 export class AnalyticsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly billing: BillingService,
+  ) {}
 
   /**
    * Registra un evento del perfil público. Si el slug no existe se responde
@@ -117,6 +121,7 @@ export class AnalyticsService {
     const tomorrow = new Date(today.getTime() + DAY_MS);
 
     return this.prisma.withContext({ orgId }, async (tx) => {
+      const access = await this.billing.assertAnalytics(tx, orgId, days);
       const [events, requests] = await Promise.all([
         tx.analyticsEvent.findMany({
           where: { organizationId: orgId, createdAt: { gte: previousFrom, lt: tomorrow } },
@@ -185,11 +190,14 @@ export class AnalyticsService {
         totals: withRates(current),
         previous: withRates(previous),
         series: Array.from(series, ([date, counters]) => ({ date, ...counters })),
-        sources: Array.from(sources.values()).sort(
-          (a, b) =>
-            b.visits + b.clicks + b.downloads - (a.visits + a.clicks + a.downloads) ||
-            a.source.localeCompare(b.source),
-        ),
+        // null: el plan no incluye las fuentes de tráfico.
+        sources: access.sources
+          ? Array.from(sources.values()).sort(
+              (a, b) =>
+                b.visits + b.clicks + b.downloads - (a.visits + a.clicks + a.downloads) ||
+                a.source.localeCompare(b.source),
+            )
+          : null,
       };
     });
   }

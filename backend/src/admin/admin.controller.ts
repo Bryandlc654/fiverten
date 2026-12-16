@@ -5,8 +5,10 @@ import {
   DefaultValuePipe,
   Delete,
   Get,
+  NotFoundException,
   Param,
   ParseIntPipe,
+  ParseUUIDPipe,
   Patch,
   Post,
   Query,
@@ -24,6 +26,17 @@ import { AdminService } from './admin.service';
 import { AdminUpdateOrganizationDto } from './dto/admin-update-organization.dto';
 import { AdminUpdateUserDto } from './dto/admin-update-user.dto';
 import { CreateOrganizationDto } from './dto/create-organization.dto';
+
+// Un id que no es UUID no existe: 404 en vez del 500 de Postgres.
+const organizationIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => new NotFoundException('Empresa no encontrada'),
+});
+const membershipIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => new NotFoundException('Miembro no encontrado'),
+});
+const userIdPipe = new ParseUUIDPipe({
+  exceptionFactory: () => new NotFoundException('Usuario no encontrado'),
+});
 
 @Controller('admin')
 @UseGuards(JwtAuthGuard, StaffMfaGuard, PlatformAdminGuard)
@@ -55,14 +68,14 @@ export class AdminController {
   }
 
   @Get('organizations/:id')
-  getOrganization(@Param('id') id: string) {
+  getOrganization(@Param('id', organizationIdPipe) id: string) {
     return this.admin.getOrganization(id);
   }
 
   @Patch('organizations/:id')
   updateOrganization(
     @CurrentUser('userId') userId: string,
-    @Param('id') id: string,
+    @Param('id', organizationIdPipe) id: string,
     @Body() dto: AdminUpdateOrganizationDto,
   ) {
     return this.admin.updateOrganization(id, userId, dto);
@@ -70,7 +83,7 @@ export class AdminController {
 
   @Get('organizations/:id/reviews')
   organizationReviews(
-    @Param('id') id: string,
+    @Param('id', organizationIdPipe) id: string,
     @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
     @Query('pageSize', new DefaultValuePipe(20), ParseIntPipe) pageSize: number,
     @Query('status') status?: string,
@@ -84,7 +97,7 @@ export class AdminController {
 
   @Get('organizations/:id/stats')
   organizationStats(
-    @Param('id') id: string,
+    @Param('id', organizationIdPipe) id: string,
     @Query('months', new DefaultValuePipe(12), ParseIntPipe) months: number,
   ) {
     return this.admin.organizationStats(id, Math.min(24, Math.max(1, months)));
@@ -92,8 +105,8 @@ export class AdminController {
 
   @Patch('organizations/:id/members/:membershipId')
   updateOrganizationMember(
-    @Param('id') id: string,
-    @Param('membershipId') membershipId: string,
+    @Param('id', organizationIdPipe) id: string,
+    @Param('membershipId', membershipIdPipe) membershipId: string,
     @Body() dto: UpdateMemberDto,
   ) {
     return this.admin.updateOrganizationMember(id, membershipId, dto);
@@ -101,8 +114,8 @@ export class AdminController {
 
   @Delete('organizations/:id/members/:membershipId')
   removeOrganizationMember(
-    @Param('id') id: string,
-    @Param('membershipId') membershipId: string,
+    @Param('id', organizationIdPipe) id: string,
+    @Param('membershipId', membershipIdPipe) membershipId: string,
   ) {
     return this.admin.removeOrganizationMember(id, membershipId);
   }
@@ -110,7 +123,7 @@ export class AdminController {
   @Post('organizations/:id/invitations')
   inviteOrganizationMember(
     @CurrentUser('userId') userId: string,
-    @Param('id') id: string,
+    @Param('id', organizationIdPipe) id: string,
     @Body() dto: CreateInvitationDto,
   ) {
     return this.admin.organizationInvite(id, userId, dto);
@@ -128,7 +141,7 @@ export class AdminController {
   @Patch('users/:id')
   updateUser(
     @CurrentUser('userId') userId: string,
-    @Param('id') id: string,
+    @Param('id', userIdPipe) id: string,
     @Body() dto: AdminUpdateUserDto,
   ) {
     return this.admin.updateUser(id, userId, dto);

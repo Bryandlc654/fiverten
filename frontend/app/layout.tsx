@@ -2,7 +2,7 @@ import type { Metadata, Viewport } from 'next';
 import './globals.css';
 import { Providers } from './providers';
 
-const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://app-fiverten.onrender.com';
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL ?? 'https://fiverten.com';
 
 export const viewport: Viewport = {
   themeColor: '#10161C',

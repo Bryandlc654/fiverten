@@ -79,6 +79,7 @@ export const PUBLIC_REVIEW_SELECT = {
       year: true,
       status: true,
       clientStatus: true,
+      publicVisibility: true,
       documents: { select: { evidenceType: true } },
     },
   },
@@ -99,25 +100,26 @@ export function toPublicReview(review: PublicReviewRow) {
     verificationState: review.verificationStatus,
     verificationMethodology: review.verificationMethodology,
     verifiedAt: review.verifiedAt,
-    project: review.project
-      ? {
-          id: review.project.id,
-          name: review.project.name,
-          projectType: review.project.projectType,
-          city: review.project.city,
-          year: review.project.year,
-          status: review.project.status,
-          clientStatus: review.project.clientStatus,
-          evidenceCount: review.project.documents.length,
-          evidenceTypes: Array.from(
-            new Set(
-              review.project.documents
-                .map((document) => document.evidenceType)
-                .filter((value): value is string => Boolean(value)),
+    project:
+      review.project?.publicVisibility === 'public'
+        ? {
+            id: review.project.id,
+            name: review.project.name,
+            projectType: review.project.projectType,
+            city: review.project.city,
+            year: review.project.year,
+            status: review.project.status,
+            clientStatus: review.project.clientStatus,
+            evidenceCount: review.project.documents.length,
+            evidenceTypes: Array.from(
+              new Set(
+                review.project.documents
+                  .map((document) => document.evidenceType)
+                  .filter((value): value is string => Boolean(value)),
+              ),
             ),
-          ),
-        }
-      : null,
+          }
+        : null,
     publishedAt: review.publishedAt,
     response:
       review.response && review.response.isPublic

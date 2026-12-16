@@ -8,6 +8,7 @@ import {
 import { Prisma } from '@prisma/client';
 import { hashToken, randomToken } from '../common/tokens';
 import { MailService } from '../mail/mail.service';
+import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlatformSettingsService } from '../settings/settings.service';
 import { ClientRejectDto, ClientReviewUpdateDto } from './dto/resolution.dto';
@@ -34,6 +35,7 @@ export class ResolutionsService {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly settings: PlatformSettingsService,
+    private readonly billing: BillingService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -67,6 +69,8 @@ export class ResolutionsService {
     const { resolutionId, reviewerEmail, orgName } = await this.prisma.withContext(
       { orgId, userId: actorId },
       async (tx) => {
+        // Solo al abrir: las incidencias en curso se terminan aunque cambie el plan.
+        await this.billing.assertFeature(tx, orgId, 'resolutions');
         const review = await this.findOwnedReview(tx, orgId, reviewId);
         if (reviewStatus(review) !== 'published') {
           throw new BadRequestException('Solo se puede resolver una reseña publicada');

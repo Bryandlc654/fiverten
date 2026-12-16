@@ -3,6 +3,7 @@ import {
   ORGANIZATION_DESCRIPTION_MAX_LENGTH,
   ORGANIZATION_DESCRIPTION_MAX_MESSAGE,
 } from '../../organizations/organization.constants';
+import { IsWebsite } from '../../common/url-rules';
 
 export class CreateOrganizationDto {
   @IsString()
@@ -32,6 +33,7 @@ export class CreateOrganizationDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
+  @IsWebsite()
   website?: string;
 
   @IsOptional()

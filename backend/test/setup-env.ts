@@ -22,3 +22,11 @@ process.env.DB_RLS_ENABLED = 'false';
 process.env.REQUIRE_EMAIL_VERIFICATION = 'false';
 process.env.APP_DATABASE_URL =
   'postgresql://fiverten_app:fiverten_app@localhost:5432/fiverten_test?schema=public';
+// PayPal desactivado por defecto; paypal-checkout.e2e simula la API.
+process.env.PAYPAL_CLIENT_ID = '';
+process.env.PAYPAL_CLIENT_SECRET = '';
+process.env.PAYPAL_WEBHOOK_ID = '';
+// Google desactivado por defecto; google-auth.e2e simula el canje del código.
+process.env.GOOGLE_CLIENT_ID = '';
+process.env.GOOGLE_CLIENT_SECRET = '';
+process.env.GOOGLE_REDIRECT_URI = '';

@@ -219,10 +219,7 @@ export async function promoteToSupportAgent(email: string): Promise<void> {
 }
 
 /** Deja una empresa pública con verificación aprobada, documentos y un proyecto. */
-export async function seedApprovedVerification(
-  slug: string,
-  projectName = 'Proyecto público E2E',
-) {
+export async function seedApprovedVerification(slug: string, projectName = 'Proyecto público E2E') {
   const organization = await organizationBySlug(slug);
   const now = new Date();
   const expiresAt = new Date(now.getTime() + 365 * 24 * 60 * 60 * 1000);
@@ -370,5 +367,15 @@ export async function setMemberRole(slug: string, email: string, baseRole: strin
   await db().organizationMembership.updateMany({
     where: { organizationId: organization.id, userId: user.id },
     data: { roleId: role.id },
+  });
+}
+
+/** Pone a la empresa en uno de los planes sembrados (free, starter, business…). */
+export async function assignPlan(slug: string, code: string): Promise<void> {
+  const plan = await db().plan.findUniqueOrThrow({ where: { code } });
+  const organization = await db().organization.findUniqueOrThrow({ where: { slug } });
+  await db().subscription.update({
+    where: { organizationId: organization.id },
+    data: { planId: plan.id },
   });
 }

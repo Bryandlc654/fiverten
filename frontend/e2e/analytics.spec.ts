@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { assignPlan, canSeed } from './helpers/db';
 import { BACKEND_URL, loginInBrowser, makeProfilePublic, seedOrganization } from './helpers/seed';
 
 test.describe('Analítica del panel', () => {
   test('muestra el resumen del perfil y las fuentes de tráfico', async ({ page, request }) => {
+    test.skip(!canSeed(), 'Define E2E_DATABASE_URL para asignar el plan');
     const organization = await seedOrganization(request, 'Analítica E2E SL');
+    await assignPlan(organization.slug, 'business');
     await makeProfilePublic(request, organization);
 
     await request.post(`${BACKEND_URL}/api/public/analytics/events`, {

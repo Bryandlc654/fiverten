@@ -225,7 +225,7 @@ export default function ProfilePage() {
                     required
                     minLength={3}
                     maxLength={100}
-                    pattern="[a-zA-Z0-9_.-]{3,100}"
+                    pattern="[a-zA-Z0-9_.\-]{3,100}"
                     onChange={(event) => update('username', event.target.value)}
                     className={inputClass}
                   />

@@ -166,6 +166,11 @@ describe('FIVERTEN membresías, suscripciones y pagos (e2e)', () => {
       .post(`${PUBLIC}/organizations/${slug}/reviews`)
       .send(review('limite1@cliente.test'))
       .expect(201);
+    // Solo consumen cupo las reseñas que su autor ha confirmado.
+    await prisma.review.updateMany({
+      where: { reviewerEmail: 'limite1@cliente.test' },
+      data: { emailConfirmedAt: new Date() },
+    });
 
     const blocked = await http()
       .post(`${PUBLIC}/organizations/${slug}/reviews`)

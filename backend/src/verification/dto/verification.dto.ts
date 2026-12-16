@@ -20,6 +20,7 @@ import {
   PROJECT_STATUSES,
   PROJECT_TYPES,
 } from '../verification-project.constants';
+import { IsWebsite } from '../../common/url-rules';
 
 export class UploadVerificationDocumentDto {
   @IsIn(VERIFICATION_DOCUMENT_CATEGORIES)
@@ -233,6 +234,7 @@ export class VerificationInquiryDto {
   @IsOptional()
   @IsString()
   @MaxLength(255)
+  @IsWebsite()
   website?: string;
 
   @IsOptional()

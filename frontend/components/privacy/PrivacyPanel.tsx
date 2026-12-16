@@ -59,6 +59,7 @@ export default function PrivacyPanel() {
   async function exportData() {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const data = await api.exportPrivacyData();
       const blob = new Blob([JSON.stringify(data, null, 2)], {
@@ -70,6 +71,7 @@ export default function PrivacyPanel() {
       link.download = 'fiverten-datos-personales.json';
       link.click();
       URL.revokeObjectURL(url);
+      if (typeof data.notice === 'string') setNotice(data.notice);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'No se pudo exportar los datos');
     } finally {

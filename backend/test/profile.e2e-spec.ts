@@ -71,7 +71,7 @@ describe('FIVERTEN perfil de usuario (e2e)', () => {
         lastName: 'Apellido Nuevo',
         username: 'perfil-nuevo',
         phone: '+34 600 000 000',
-        avatarUrl: 'https://example.com/avatar.png',
+        avatarUrl: '/api/media/files/00000000-0000-4000-8000-000000000001',
       })
       .expect(200);
 
@@ -80,7 +80,7 @@ describe('FIVERTEN perfil de usuario (e2e)', () => {
       lastName: 'Apellido Nuevo',
       username: 'perfil-nuevo',
       phone: '+34 600 000 000',
-      avatarUrl: 'https://example.com/avatar.png',
+      avatarUrl: '/api/media/files/00000000-0000-4000-8000-000000000001',
     });
   });
 

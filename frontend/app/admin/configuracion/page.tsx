@@ -209,7 +209,6 @@ export default function AdminConfigPage() {
                 saveSettings({
                   'reviews.low_rating_max': Number(form.lowRatingMax),
                   'reviews.allow_low_rating_resolution': form.allowResolution === 'true',
-                  'reviews.require_email_confirmation': form.requireConfirmation === 'true',
                   'reviews.max_reviews_per_ip_day': Number(form.maxPerIp),
                 })
               }
@@ -231,18 +230,8 @@ export default function AdminConfigPage() {
                   ],
                 },
                 {
-                  key: 'requireConfirmation',
-                  label: 'Exigir confirmación por correo',
-                  value: String(value('reviews.require_email_confirmation') ?? true),
-                  type: 'select',
-                  options: [
-                    ['true', 'Sí'],
-                    ['false', 'No (no aplicado aún)'],
-                  ],
-                },
-                {
                   key: 'maxPerIp',
-                  label: 'Máximo de reseñas por IP/día',
+                  label: 'Reseñas por IP y día antes de pasar a revisión',
                   value: String(value('reviews.max_reviews_per_ip_day') ?? 3),
                   type: 'number',
                 },

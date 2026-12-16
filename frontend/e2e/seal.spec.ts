@@ -1,9 +1,12 @@
 import { expect, test } from '@playwright/test';
+import { assignPlan, canSeed } from './helpers/db';
 import { loginInBrowser, seedOrganization } from './helpers/seed';
 
 test.describe('Sello, QR y widget', () => {
   test('genera un QR real y muestra el código de widget', async ({ page, request }) => {
+    test.skip(!canSeed(), 'Define E2E_DATABASE_URL para asignar el plan');
     const organization = await seedOrganization(request, 'Sello E2E SL');
+    await assignPlan(organization.slug, 'business');
     await loginInBrowser(page, organization);
 
     await page.goto('/app');

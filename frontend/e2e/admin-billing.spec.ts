@@ -18,9 +18,8 @@ test.describe('Membresías del super admin', () => {
       headers,
       params: { search: organization.companyName },
     });
-    const organizationId = (
-      (await organizations.json()) as { items: { id: string }[] }
-    ).items[0].id;
+    const organizationId = ((await organizations.json()) as { items: { id: string }[] }).items[0]
+      .id;
 
     await loginInBrowser(page, organization);
 
@@ -33,7 +32,7 @@ test.describe('Membresías del super admin', () => {
     const planName = `E2E ${stamp}`;
     const planCode = `e2e-${stamp}`;
     const dialog = page.getByRole('dialog', { name: /Nuevo plan/i });
-    await dialog.getByLabel(/Código/).fill(planCode);
+    await dialog.getByLabel('Código', { exact: true }).fill(planCode);
     await dialog.getByLabel(/Nombre/).fill(planName);
     await dialog.getByLabel(/Precio mensual/).fill('19');
     await dialog.getByLabel(/Precio anual/).fill('190');
@@ -51,13 +50,11 @@ test.describe('Membresías del super admin', () => {
     await page.goto(`/admin/organizations/${organizationId}`);
     await expect(page.getByRole('heading', { name: /Suscripción y pagos/i })).toBeVisible();
     await page.getByLabel('Plan').selectOption(planId as string);
-    await page.getByRole('button', { name: 'Crear suscripción' }).click();
+    await page.getByRole('button', { name: /^(Crear|Actualizar) suscripción$/ }).click();
     await expect(page.getByRole('button', { name: 'Actualizar suscripción' })).toBeVisible();
 
     await page.getByLabel(/Importe/).fill('19');
     await page.getByRole('button', { name: 'Registrar pago' }).click();
-    await expect(
-      page.locator('li').filter({ hasText: '19 EUR' }).first(),
-    ).toBeVisible();
+    await expect(page.locator('li').filter({ hasText: '19 EUR' }).first()).toBeVisible();
   });
 });

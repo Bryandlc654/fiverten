@@ -5,6 +5,8 @@ import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import QRCode from 'qrcode';
 import { api } from '../../lib/api';
+import { usePlan } from '../../lib/plan-features';
+import PlanNotice from '../PlanNotice';
 
 type SealTab = 'seal' | 'widget' | 'qr';
 
@@ -26,6 +28,8 @@ export default function SealCard({
   const [qrDataUrl, setQrDataUrl] = useState<string | null>(null);
   const [qrError, setQrError] = useState(false);
   const [copied, setCopied] = useState(false);
+  const { plan, has } = usePlan();
+  const locked = (activeTab === 'qr' && !has('qr')) || (activeTab === 'widget' && !has('widgets'));
 
   const origin = typeof window === 'undefined' ? 'https://fiverten.com' : window.location.origin;
   const sealId = embedToken ?? publicId;
@@ -38,7 +42,7 @@ export default function SealCard({
     activeTab === 'seal' ? officialEmbed : activeTab === 'widget' ? widgetEmbed : publicUrl;
 
   useEffect(() => {
-    if (activeTab !== 'qr') return;
+    if (activeTab !== 'qr' || locked) return;
     let active = true;
     // La fuente QR permite separar el tráfico del código del resto.
     const qrTarget = `${publicUrl}${publicUrl.includes('?') ? '&' : '?'}utm_source=qr`;
@@ -60,7 +64,7 @@ export default function SealCard({
     return () => {
       active = false;
     };
-  }, [activeTab, publicUrl]);
+  }, [activeTab, locked, publicUrl]);
 
   async function copy() {
     try {
@@ -121,7 +125,14 @@ export default function SealCard({
         ))}
       </div>
 
-      {activeTab === 'qr' ? (
+      {locked ? (
+        <div className="mt-4">
+          <PlanNotice
+            plan={plan?.name}
+            feature={activeTab === 'qr' ? 'el código QR' : 'el widget para tu web'}
+          />
+        </div>
+      ) : activeTab === 'qr' ? (
         <div className="mt-4">
           <div className="flex items-center justify-center rounded-lg border border-dashed border-slate-200 bg-slate-50 p-4">
             {qrDataUrl ? (
@@ -216,7 +227,7 @@ export default function SealCard({
         </div>
       )}
 
-      {!(activeTab === 'seal' && !verified) && (
+      {!locked && !(activeTab === 'seal' && !verified) && (
         <div className="mt-4 flex items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2">
           <span className="material-symbols-outlined text-[16px] text-slate-400">
             {activeTab === 'qr' ? 'qr_code_2' : 'code'}

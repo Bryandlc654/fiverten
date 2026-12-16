@@ -1,11 +1,13 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { randomBytes } from 'crypto';
+import { BillingService } from '../billing/billing.service';
 import { generatePublicId } from '../common/ids';
 import * as ROLES from '../common/roles';
 import { ensureAllSystemRoles } from '../common/system-roles';
 import { buildUniqueSlug } from '../common/unique';
 import { InvitationsService } from '../organizations/invitations.service';
+import { assertOwnerRemains } from '../organizations/organizations.service';
 import { CreateInvitationDto } from '../organizations/dto/create-invitation.dto';
 import { UpdateMemberDto } from '../organizations/dto/update-member.dto';
 import {
@@ -15,9 +17,11 @@ import {
   toOrganizationSummary,
 } from '../organizations/organizations.mappers';
 import { PrismaService } from '../prisma/prisma.service';
+import { PlatformSettingsService } from '../settings/settings.service';
 import { ModerationService } from '../reviews/moderation.service';
 import type { ReviewStatus } from '../reviews/reviews.mappers';
 import { ReviewStatsService } from '../reviews/stats.service';
+import { likeSafe } from '../common/search';
 import { AdminUpdateOrganizationDto } from './dto/admin-update-organization.dto';
 import { AdminUpdateUserDto } from './dto/admin-update-user.dto';
 import { CreateOrganizationDto } from './dto/create-organization.dto';
@@ -42,6 +46,8 @@ export class AdminService {
     private readonly invitations: InvitationsService,
     private readonly moderation: ModerationService,
     private readonly reviewStats: ReviewStatsService,
+    private readonly billing: BillingService,
+    private readonly settings: PlatformSettingsService,
   ) {}
 
   // Caché en proceso de las métricas de plataforma (evita agregados costosos en
@@ -102,10 +108,10 @@ export class AdminService {
     }
     if (search) {
       where.OR = [
-        { tradeName: { contains: search, mode: 'insensitive' } },
-        { legalName: { contains: search, mode: 'insensitive' } },
-        { publicId: { contains: search, mode: 'insensitive' } },
-        { slug: { contains: search, mode: 'insensitive' } },
+        { tradeName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { legalName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { publicId: { contains: likeSafe(search), mode: 'insensitive' } },
+        { slug: { contains: likeSafe(search), mode: 'insensitive' } },
       ];
     }
 
@@ -195,17 +201,12 @@ export class AdminService {
         data.role = { connect: { id: role.id } };
       }
       if (dto.isActive !== undefined) {
+        if (dto.isActive && !membership.isActive) {
+          await this.billing.assertCanAddUser(tx, orgId);
+        }
         data.isActive = dto.isActive;
       }
-
-      if (membership.isOwner && dto.isActive === false) {
-        const owners = await tx.organizationMembership.count({
-          where: { organizationId: orgId, isOwner: true, isActive: true },
-        });
-        if (owners <= 1) {
-          throw new BadRequestException('La empresa debe tener al menos un propietario');
-        }
-      }
+      await assertOwnerRemains(tx, orgId, membership, dto);
 
       const updated = await tx.organizationMembership.update({
         where: { id: membershipId },
@@ -241,6 +242,7 @@ export class AdminService {
 
   async createOrganization(dto: CreateOrganizationDto, actorId: string) {
     const tradeName = dto.tradeName.trim();
+    const initialValues = await this.settings.newOrganizationValues();
 
     const { organization, sendOwnerInvitation } = await this.prisma.withContext(
       { isPlatformAdmin: true },
@@ -258,6 +260,7 @@ export class AdminService {
             description: dto.description?.trim() || null,
             status: 'active',
             isActive: true,
+            ...initialValues,
             createdBy: actorId,
           },
         });
@@ -286,6 +289,7 @@ export class AdminService {
   }
 
   async updateOrganization(id: string, actorId: string, dto: AdminUpdateOrganizationDto) {
+    const expiryDays = Number(await this.settings.get('verification.expiry_days')) || 365;
     return this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
       const org = await tx.organization.findFirst({ where: { id, deletedAt: null } });
       if (!org) {
@@ -302,9 +306,12 @@ export class AdminService {
         );
       }
       const data: Prisma.OrganizationUpdateInput = { ...changes, updatedBy: actorId };
-      if (dto.verificationStatus === 'verified') {
-        data.verifiedAt = new Date();
-        data.verificationComputedAt = new Date();
+      // Solo al verificar: el formulario reenvía el estado en cualquier edición.
+      if (dto.verificationStatus === 'verified' && org.verificationStatus !== 'verified') {
+        const now = new Date();
+        data.verifiedAt = now;
+        data.verificationComputedAt = now;
+        data.verificationExpiresAt = new Date(now.getTime() + expiryDays * 86_400_000);
       }
       const updated = await tx.organization.update({ where: { id }, data });
       if (
@@ -374,10 +381,10 @@ export class AdminService {
     const where: Prisma.UserWhereInput = { deletedAt: null };
     if (search) {
       where.OR = [
-        { email: { contains: search, mode: 'insensitive' } },
-        { username: { contains: search, mode: 'insensitive' } },
-        { firstName: { contains: search, mode: 'insensitive' } },
-        { lastName: { contains: search, mode: 'insensitive' } },
+        { email: { contains: likeSafe(search), mode: 'insensitive' } },
+        { username: { contains: likeSafe(search), mode: 'insensitive' } },
+        { firstName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { lastName: { contains: likeSafe(search), mode: 'insensitive' } },
       ];
     }
 
@@ -438,6 +445,16 @@ export class AdminService {
       }
       if (dto.isActive === false && id === actorId) {
         throw new BadRequestException('No puedes desactivar tu propia cuenta');
+      }
+      if (user.isSuperAdmin && (dto.isSuperAdmin === false || dto.isActive === false)) {
+        const others = await tx.user.count({
+          where: { id: { not: id }, isSuperAdmin: true, isActive: true, deletedAt: null },
+        });
+        if (others === 0) {
+          throw new BadRequestException(
+            'Debe quedar al menos un super admin activo. Nombra a otro antes de hacer este cambio.',
+          );
+        }
       }
       const updated = await tx.user.update({
         where: { id },

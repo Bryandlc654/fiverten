@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import DashboardShell from '../../../components/DashboardShell';
+import PaypalSettings from '../../../components/admin/PaypalSettings';
 import Pagination from '../../../components/ui/Pagination';
 import Modal from '../../../components/ui/Modal';
 import { Alert, Field, inputClass } from '../../../components/ui';
@@ -16,6 +17,12 @@ import {
   type PaymentStatus,
   type SubscriptionStatus,
 } from '../../../lib/api';
+import {
+  ANALYTICS_LABELS,
+  analyticsLevel,
+  type AnalyticsLevel,
+  type PlanFeature,
+} from '../../../lib/plan-features';
 import { useAuth } from '../../../lib/auth-context';
 
 const PAGE_SIZE = 20;
@@ -31,10 +38,11 @@ const METHOD_LABELS: Record<string, string> = {
   manual: 'Manual',
   card: 'Tarjeta',
   transfer: 'Transferencia',
+  paypal: 'PayPal',
   other: 'Otro',
 };
 
-type Tab = 'overview' | 'plans' | 'subscriptions' | 'payments';
+type Tab = 'overview' | 'plans' | 'subscriptions' | 'payments' | 'paypal';
 
 export default function AdminBillingPage() {
   const { isSuperAdmin, isLoading } = useAuth();
@@ -184,6 +192,7 @@ export default function AdminBillingPage() {
                   ['plans', 'Planes'],
                   ['subscriptions', 'Suscripciones'],
                   ['payments', 'Pagos'],
+                  ['paypal', 'PayPal'],
                 ] as const
               ).map(([key, label]) => (
                 <button
@@ -466,6 +475,8 @@ export default function AdminBillingPage() {
             </div>
           )}
 
+          {tab === 'paypal' && <PaypalSettings />}
+
           {(tab === 'subscriptions' || tab === 'payments') && (
             <Pagination summary={`${total} registros`} page={page} pages={pages} onPage={setPage} />
           )}
@@ -506,6 +517,14 @@ function Metric({ label, value, hint }: { label: string; value: string | number;
   );
 }
 
+const PLAN_FEATURES: [PlanFeature, string][] = [
+  ['qr', 'Código QR'],
+  ['campaigns', 'Campañas de reseñas'],
+  ['resolutions', 'Resolución de incidencias'],
+  ['widgets', 'Widget para la web'],
+  ['prioritySupport', 'Soporte prioritario'],
+];
+
 function PlanModal({
   plan,
   onClose,
@@ -526,6 +545,10 @@ function PlanModal({
     userLimit: plan?.userLimit === null ? '' : String(plan?.userLimit ?? ''),
     isActive: plan?.isActive ?? true,
     isPublic: plan?.isPublic ?? true,
+    analytics: plan ? analyticsLevel(plan) : 'basic',
+    features: Object.fromEntries(
+      PLAN_FEATURES.map(([key]) => [key, plan?.features[key] === true]),
+    ) as Record<PlanFeature, boolean>,
   });
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -545,6 +568,7 @@ function PlanModal({
       userLimit: form.userLimit === '' ? null : Number(form.userLimit),
       isActive: form.isActive,
       isPublic: form.isPublic,
+      features: { ...plan?.features, ...form.features, analytics: form.analytics },
     };
     try {
       if (plan) {
@@ -637,6 +661,41 @@ function PlanModal({
             className={inputClass}
           />
         </Field>
+        <fieldset className="rounded-lg border border-slate-200 p-3">
+          <legend className="px-1 text-xs font-semibold text-slate-600">Funciones incluidas</legend>
+          <div className="grid grid-cols-2 gap-2 text-sm">
+            {PLAN_FEATURES.map(([key, label]) => (
+              <label key={key} className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={form.features[key]}
+                  onChange={(event) =>
+                    setForm({
+                      ...form,
+                      features: { ...form.features, [key]: event.target.checked },
+                    })
+                  }
+                />
+                {label}
+              </label>
+            ))}
+          </div>
+          <Field label="Analítica" className="mt-3 block">
+            <select
+              value={form.analytics}
+              onChange={(event) =>
+                setForm({ ...form, analytics: event.target.value as AnalyticsLevel })
+              }
+              className={inputClass}
+            >
+              {Object.entries(ANALYTICS_LABELS).map(([level, label]) => (
+                <option key={level} value={level}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </Field>
+        </fieldset>
         <div className="flex gap-4 text-sm">
           <label className="flex items-center gap-2">
             <input

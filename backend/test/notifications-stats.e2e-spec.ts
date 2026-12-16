@@ -131,7 +131,7 @@ describe('FIVERTEN Estadísticas, notificaciones y seguridad (e2e)', () => {
     reviewNotice = jest.spyOn(mail, 'sendReviewNotice').mockResolvedValue(undefined);
 
     await prisma.$executeRawUnsafe(
-      'TRUNCATE TABLE "organizations","users","roles","organization_memberships","reviews","review_responses","review_cases","review_resolutions","moderation_actions","notifications","sessions","refresh_tokens","email_verifications","auth_attempts" RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE "plans","organizations","users","roles","organization_memberships","reviews","review_responses","review_cases","review_resolutions","moderation_actions","notifications","sessions","refresh_tokens","email_verifications","auth_attempts" RESTART IDENTITY CASCADE',
     );
 
     const registered = await http()

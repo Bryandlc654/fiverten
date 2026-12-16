@@ -219,31 +219,41 @@ describe('FIVERTEN Auth (e2e)', () => {
       expect(cookie2).toContain('fiverten_refresh=');
       expect(cookie2).not.toBe(cookie1);
 
-      // Reutilizar el token antiguo => sesión comprometida.
+      // Pasado el margen de renovación simultánea, reutilizar el token antiguo
+      // => sesión comprometida.
+      await prisma.refreshToken.updateMany({
+        where: { isUsed: true },
+        data: { usedAt: new Date(Date.now() - 60_000) },
+      });
       await http().post(`${API}/refresh`).set('Cookie', cookie1).expect(401);
       // El token nuevo de la familia también queda revocado.
       await http().post(`${API}/refresh`).set('Cookie', cookie2).expect(401);
     });
 
-    it('dos refresh simultáneos con el mismo token no rotan dos veces', async () => {
+    it('dos pestañas que renuevan a la vez conservan la sesión', async () => {
       const login = await loginUser(USER_EMAIL, USER_PASSWORD).expect(200);
       const cookie = extractRefreshCookie(login);
 
       const responses = await Promise.all(
         Array.from({ length: 5 }, () => http().post(`${API}/refresh`).set('Cookie', cookie)),
       );
-      const ok = responses.filter((response) => response.status === 200);
-      expect(ok.length).toBeLessThanOrEqual(1);
+      expect(responses.map((response) => response.status)).toEqual([200, 200, 200, 200, 200]);
 
       const session = await prisma.session.findFirst({
         where: { user: { email: USER_EMAIL } },
         orderBy: { createdAt: 'desc' },
       });
-      const alive = await prisma.refreshToken.count({
-        where: { sessionId: session!.id, isUsed: false, revokedAt: null },
+      expect(session!.isActive).toBe(true);
+      // El último token recibido sigue sirviendo para renovar.
+      const renewed = extractRefreshCookie(responses[4]);
+      await http().post(`${API}/refresh`).set('Cookie', renewed).expect(200);
+
+      // Si la sesión se revoca, el margen no la resucita.
+      await prisma.refreshToken.updateMany({
+        where: { sessionId: session!.id },
+        data: { revokedAt: new Date() },
       });
-      // Ningún token de la familia queda vivo: la carrera se trata como reutilización.
-      expect(alive).toBe(0);
+      await http().post(`${API}/refresh`).set('Cookie', cookie).expect(401);
     });
 
     it('fija y borra la cookie indicadora de sesión para el middleware', async () => {

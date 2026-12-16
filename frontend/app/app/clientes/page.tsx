@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import ClientRelationsPanel from '../../../components/clients/ClientRelationsPanel';
 import DashboardShell from '../../../components/DashboardShell';
+import PlanNotice from '../../../components/PlanNotice';
 import Modal from '../../../components/ui/Modal';
 import { Alert, Badge, Field, inputClass } from '../../../components/ui';
 import {
@@ -11,6 +12,7 @@ import {
   type ReviewCampaignDetail,
   type ReviewCampaignSummary,
 } from '../../../lib/api';
+import { usePlan } from '../../../lib/plan-features';
 
 const STATUS_LABELS: Record<string, { label: string; tone: string }> = {
   draft: { label: 'Borrador', tone: 'bg-slate-100 text-slate-500' },
@@ -41,6 +43,7 @@ export default function CampaignsPage() {
   const [campaigns, setCampaigns] = useState<ReviewCampaignSummary[] | null>(null);
   const [selected, setSelected] = useState<ReviewCampaignDetail | null>(null);
   const [creating, setCreating] = useState(false);
+  const { plan, has } = usePlan();
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -108,13 +111,20 @@ export default function CampaignsPage() {
           <h2 className="text-base font-bold text-slate-900">Tus campañas</h2>
           <button
             type="button"
+            disabled={!has('campaigns')}
             onClick={() => setCreating(true)}
-            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600"
+            className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600 disabled:opacity-50"
           >
             <span className="material-symbols-outlined text-[18px]">campaign</span>
             Nueva campaña
           </button>
         </div>
+        {!has('campaigns') && (
+          <PlanNotice
+            plan={plan?.name}
+            feature="las campañas de reseñas. Puedes pedirlas una a una"
+          />
+        )}
 
         <div className="grid grid-cols-1 gap-5 lg:grid-cols-[1fr_420px]">
           <section className="rounded-xl border border-slate-200 bg-white">

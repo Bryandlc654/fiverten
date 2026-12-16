@@ -21,6 +21,8 @@ export interface Organization {
   tradeName: string;
   slug: string;
   status: string;
+  /** Dada de baja por FIVERTEN: solo puede usar facturación y soporte. */
+  isSuspended?: boolean;
   verificationStatus: string;
 }
 
@@ -204,6 +206,7 @@ export interface PublicVerificationProject {
   clientStatus: string;
   description: string | null;
   url: string | null;
+  imageUrl: string | null;
   verificationScope: string | null;
   methodology: string | null;
   verifiedAt: string | null;
@@ -703,12 +706,13 @@ export interface OrganizationAnalytics {
     downloads: number;
     conversions: number;
   }[];
+  /** null: el plan no incluye las fuentes de tráfico. */
   sources: {
     source: string;
     visits: number;
     clicks: number;
     downloads: number;
-  }[];
+  }[] | null;
 }
 
 export type PublicAnalyticsEvent =
@@ -796,6 +800,11 @@ export interface AdminPlan {
   updatedAt: string;
 }
 
+/** Sin precio y distinto de Free (p. ej. Enterprise): solo lo asigna FIVERTEN. */
+export function isCustomPlan(plan: AdminPlan): boolean {
+  return plan.code !== 'free' && plan.priceMonthly <= 0 && plan.priceYearly <= 0;
+}
+
 export interface AdminSubscription {
   id: string;
   organizationId: string;
@@ -839,6 +848,9 @@ export interface AdminPayment {
   periodEnd: string | null;
   paidAt: string | null;
   createdAt: string;
+  planId?: string | null;
+  billingCycle?: BillingCycle | null;
+  providerCaptureId?: string | null;
   organization?: { id: string; tradeName: string; slug: string };
 }
 
@@ -863,7 +875,30 @@ export interface CompanySubscription {
   subscription: AdminSubscription | null;
   plan: AdminPlan | null;
   usage: { users: number; reviews: number };
+  checkout?: { provider: 'paypal'; enabled: boolean; environment: 'sandbox' | 'live' };
 }
+
+/** Credenciales de PayPal vistas por el super admin (el secreto nunca llega). */
+export interface PaypalConfig {
+  source: 'panel' | 'env' | 'none';
+  enabled: boolean;
+  environment: 'sandbox' | 'live';
+  clientId: string;
+  hasSecret: boolean;
+  webhookId: string;
+  brandName: string;
+  updatedAt: string | null;
+}
+
+export interface CheckoutStart {
+  orderId: string;
+  approveUrl: string;
+  paymentId: string;
+}
+
+export type CheckoutResult =
+  | { status: 'paid'; subscription: AdminSubscription }
+  | { status: 'pending' | 'failed'; subscription: null };
 
 export interface PlatformSettingItem {
   key: string;
@@ -1630,6 +1665,25 @@ export const api = {
       refreshInFlight = null;
     });
     return refreshInFlight;
+  },
+  authProviders(): Promise<{ google: boolean }> {
+    return request<{ google: boolean }>('/auth/providers');
+  },
+  /** URL a la que se navega (no fetch) para iniciar el acceso con Google. */
+  googleStartUrl(mode: 'login' | 'register', next?: string): string {
+    const params = new URLSearchParams({ mode });
+    if (next) params.set('next', next);
+    return `${API_URL}/auth/google/start?${params.toString()}`;
+  },
+  completeGoogleSignup(payload: {
+    ticket: string;
+    companyName: string;
+    website?: string;
+  }): Promise<AuthResponse> {
+    return request<AuthResponse>('/auth/google/complete', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    });
   },
   logout(): Promise<{ success: boolean }> {
     return request<{ success: boolean }>('/auth/logout', { method: 'POST' });
@@ -2504,6 +2558,24 @@ export const api = {
   adminBillingStats(): Promise<BillingStats> {
     return request<BillingStats>('/admin/billing/stats');
   },
+  adminGetPaypalConfig(): Promise<PaypalConfig> {
+    return request<PaypalConfig>('/admin/billing/paypal');
+  },
+  adminSavePaypalConfig(payload: {
+    environment: PaypalConfig['environment'];
+    clientId: string;
+    clientSecret?: string;
+    webhookId?: string;
+    brandName?: string;
+  }): Promise<PaypalConfig> {
+    return request<PaypalConfig>('/admin/billing/paypal', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    });
+  },
+  adminDeletePaypalConfig(): Promise<PaypalConfig> {
+    return request<PaypalConfig>('/admin/billing/paypal', { method: 'DELETE' });
+  },
   adminListPlans(): Promise<{ plans: AdminPlan[] }> {
     return request<{ plans: AdminPlan[] }>('/admin/plans');
   },
@@ -2718,6 +2790,18 @@ export const api = {
     return request<AdminSubscription>('/organizations/me/subscription/change', {
       method: 'POST',
       body: JSON.stringify({ planId }),
+    });
+  },
+  startPaypalCheckout(planId: string, billingCycle: BillingCycle): Promise<CheckoutStart> {
+    return request<CheckoutStart>('/organizations/me/subscription/checkout', {
+      method: 'POST',
+      body: JSON.stringify({ planId, billingCycle }),
+    });
+  },
+  capturePaypalCheckout(orderId: string): Promise<CheckoutResult> {
+    return request<CheckoutResult>('/organizations/me/subscription/checkout/capture', {
+      method: 'POST',
+      body: JSON.stringify({ orderId }),
     });
   },
   myPayments(params: ListParams = {}): Promise<Paginated<AdminPayment>> {

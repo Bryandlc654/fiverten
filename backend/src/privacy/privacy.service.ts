@@ -56,6 +56,7 @@ export class PrivacyService {
           phone: true,
           createdAt: true,
           lastLoginAt: true,
+          emailVerifiedAt: true,
           mfaEnabled: true,
           memberships: {
             select: {
@@ -70,9 +71,13 @@ export class PrivacyService {
       });
       if (!user) throw new NotFoundException('Usuario no encontrado');
       const email = user.email.toLowerCase();
+      // Los datos que solo se relacionan por el correo se entregan cuando el
+      // usuario ha demostrado que ese correo es suyo: cualquiera puede
+      // registrarse con una dirección ajena.
+      const emailVerified = user.emailVerifiedAt !== null;
       const [reviews, relations, consents, requests] = await Promise.all([
         tx.review.findMany({
-          where: { reviewerEmail: email, deletedAt: null },
+          where: emailVerified ? { reviewerEmail: email, deletedAt: null } : { id: { in: [] } },
           select: {
             id: true,
             organizationId: true,
@@ -85,7 +90,7 @@ export class PrivacyService {
           },
         }),
         tx.clientRelation.findMany({
-          where: { contactEmail: email },
+          where: emailVerified ? { contactEmail: email } : { id: { in: [] } },
           select: {
             id: true,
             projectId: true,
@@ -97,13 +102,19 @@ export class PrivacyService {
           },
         }),
         tx.consentRecord.findMany({
-          where: { OR: [{ userId }, { email }] },
+          where: emailVerified ? { OR: [{ userId }, { email }] } : { userId },
           orderBy: { createdAt: 'desc' },
         }),
         tx.privacyRequest.findMany({ where: { userId }, orderBy: { createdAt: 'desc' } }),
       ]);
       return {
         exportedAt: new Date().toISOString(),
+        ...(emailVerified
+          ? {}
+          : {
+              notice:
+                'Verifica tu correo para incluir también las reseñas, relaciones y consentimientos asociados a esa dirección.',
+            }),
         user,
         reviews,
         clientRelations: relations,

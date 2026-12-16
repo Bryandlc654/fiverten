@@ -5,6 +5,8 @@ import {
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { MailService } from '../mail/mail.service';
+import { BillingService } from '../billing/billing.service';
+import { likeSafe } from '../common/search';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlatformSettingsService } from '../settings/settings.service';
 import {
@@ -71,6 +73,7 @@ export class SupportService {
     private readonly prisma: PrismaService,
     private readonly mail: MailService,
     private readonly settings: PlatformSettingsService,
+    private readonly billing: BillingService,
   ) {}
 
   // ---------------------------------------------------------------------------
@@ -87,13 +90,17 @@ export class SupportService {
         if (!organization) {
           throw new NotFoundException('Empresa no encontrada');
         }
+        const priority = dto.priority ?? 'normal';
+        const raise =
+          (priority === 'low' || priority === 'normal') &&
+          (await this.billing.hasPrioritySupport(tx, orgId));
         const ticket = await tx.supportTicket.create({
           data: {
             organizationId: orgId,
             createdBy: userId,
             subject: dto.subject.trim(),
             category: dto.category ?? 'general',
-            priority: dto.priority ?? 'normal',
+            priority: raise ? 'high' : priority,
             status: 'open',
             messages: {
               create: {
@@ -130,8 +137,8 @@ export class SupportService {
       ...(search
         ? {
             OR: [
-              { subject: { contains: search, mode: 'insensitive' } },
-              { messages: { some: { body: { contains: search, mode: 'insensitive' } } } },
+              { subject: { contains: likeSafe(search), mode: 'insensitive' } },
+              { messages: { some: { body: { contains: likeSafe(search), mode: 'insensitive' } } } },
             ],
           }
         : {}),
@@ -276,9 +283,9 @@ export class SupportService {
       ...(search
         ? {
             OR: [
-              { subject: { contains: search, mode: 'insensitive' } },
-              { organization: { tradeName: { contains: search, mode: 'insensitive' } } },
-              { creator: { email: { contains: search, mode: 'insensitive' } } },
+              { subject: { contains: likeSafe(search), mode: 'insensitive' } },
+              { organization: { tradeName: { contains: likeSafe(search), mode: 'insensitive' } } },
+              { creator: { email: { contains: likeSafe(search), mode: 'insensitive' } } },
             ],
           }
         : {}),

@@ -6,6 +6,7 @@ import PerformanceChart from '../../../components/dashboard/PerformanceChart';
 import RatingDistribution from '../../../components/dashboard/RatingDistribution';
 import StatsGrid from '../../../components/dashboard/StatsGrid';
 import TrafficChart from '../../../components/dashboard/TrafficChart';
+import PlanNotice from '../../../components/PlanNotice';
 import { formatNumber } from '../../../components/dashboard/stats-format';
 import { Alert } from '../../../components/ui';
 import {
@@ -15,11 +16,13 @@ import {
   type OrganizationAnalytics,
   type OrganizationStats,
 } from '../../../lib/api';
+import { usePlan } from '../../../lib/plan-features';
 
 const PERIODS = [
   { days: 7, label: '7 días' },
   { days: 30, label: '30 días' },
   { days: 90, label: '90 días' },
+  { days: 365, label: '12 meses' },
 ] as const;
 
 const SOURCE_LABELS: Record<string, string> = {
@@ -104,7 +107,15 @@ function Kpi({
   );
 }
 
-function SourceList({ analytics }: { analytics: OrganizationAnalytics }) {
+function SourceList({ analytics, plan }: { analytics: OrganizationAnalytics; plan?: string }) {
+  if (analytics.sources === null) {
+    return (
+      <div className="min-w-0 space-y-3 rounded-xl border border-slate-200 bg-white p-5">
+        <h2 className="text-base font-bold text-slate-900">Fuentes de tráfico</h2>
+        <PlanNotice plan={plan} feature="las fuentes de tráfico" />
+      </div>
+    );
+  }
   const max = Math.max(
     1,
     ...analytics.sources.map((source) => source.visits + source.clicks + source.downloads),
@@ -155,6 +166,7 @@ function conversionHint(totals: AnalyticsCounters): string {
 }
 
 export default function AnalyticsPage() {
+  const { plan, analyticsMaxDays } = usePlan();
   const [days, setDays] = useState<(typeof PERIODS)[number]['days']>(30);
   const [analytics, setAnalytics] = useState<OrganizationAnalytics | null>(null);
   const [stats, setStats] = useState<OrganizationStats | null>(null);
@@ -219,7 +231,9 @@ export default function AnalyticsPage() {
                 key={period.days}
                 type="button"
                 onClick={() => setDays(period.days)}
-                className={`rounded-md px-3 py-1.5 transition ${
+                disabled={period.days > analyticsMaxDays}
+                title={period.days > analyticsMaxDays ? 'No incluido en tu plan actual' : undefined}
+                className={`rounded-md px-3 py-1.5 transition disabled:cursor-not-allowed disabled:opacity-40 ${
                   days === period.days
                     ? 'bg-white text-slate-900 shadow-sm'
                     : 'text-slate-500 hover:text-slate-700'
@@ -288,7 +302,7 @@ export default function AnalyticsPage() {
               <div className="xl:col-span-2">
                 <TrafficChart series={analytics.series} />
               </div>
-              <SourceList analytics={analytics} />
+              <SourceList analytics={analytics} plan={plan?.name} />
             </section>
 
             <section className="rounded-xl border border-slate-200 bg-white p-5 text-sm text-slate-600">

@@ -4,7 +4,7 @@ import Image from 'next/image';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useCallback, useEffect, useState, type FormEvent } from 'react';
-import { ApiError } from '../../lib/api';
+import { ApiError, api } from '../../lib/api';
 import { useAuth } from '../../lib/auth-context';
 import { nextPath } from '../../lib/next-path';
 
@@ -81,9 +81,22 @@ export default function LoginPage() {
     }
   }
 
+  const [googleEnabled, setGoogleEnabled] = useState<boolean | null>(null);
+  useEffect(() => {
+    api
+      .authProviders()
+      .then((providers) => setGoogleEnabled(providers.google))
+      .catch(() => setGoogleEnabled(null));
+  }, []);
+
   function handleSso(provider: string) {
     setError(null);
-    setNotice(`El acceso con ${provider} estará disponible próximamente.`);
+    if (provider !== 'Google' || googleEnabled === false) {
+      setNotice(`El acceso con ${provider} estará disponible próximamente.`);
+      return;
+    }
+    // Navegación completa: la API redirige a Google y vuelve a /auth/google.
+    window.location.assign(api.googleStartUrl('login', nextPath('') || undefined));
   }
 
   if (mfaToken) {

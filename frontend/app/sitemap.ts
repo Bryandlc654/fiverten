@@ -2,7 +2,7 @@ import type { MetadataRoute } from 'next';
 import { RESOURCES } from '../lib/resources';
 import { API_URL } from '../lib/api';
 
-const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://app-fiverten.onrender.com').replace(
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL ?? 'https://fiverten.com').replace(
   /\/+$/,
   '',
 );

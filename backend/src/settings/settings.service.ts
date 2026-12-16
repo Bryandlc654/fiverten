@@ -29,13 +29,9 @@ export const SETTING_DEFAULTS: Record<
     value: true,
     description: 'Permite abrir incidencias para reseñas de baja valoración',
   },
-  'reviews.require_email_confirmation': {
-    value: true,
-    description: 'La reseña se publica solo tras confirmar el correo',
-  },
   'reviews.max_reviews_per_ip_day': {
     value: 3,
-    description: 'Máximo de reseñas por IP en 24 horas',
+    description: 'Reseñas por IP y empresa en 24 horas antes de pasar a revisión',
   },
   'notifications.email_enabled': {
     value: true,
@@ -121,6 +117,25 @@ export class PlatformSettingsService {
   async lowRatingMax(): Promise<number> {
     const value = Number(await this.get('reviews.low_rating_max'));
     return Number.isFinite(value) && value >= 1 && value <= 5 ? value : 2;
+  }
+
+  async maxReviewsPerIpDay(): Promise<number> {
+    const value = Number(await this.get('reviews.max_reviews_per_ip_day'));
+    return Number.isInteger(value) && value >= 1 ? value : 3;
+  }
+
+  /** Valores con los que nace una empresa; después cada una puede cambiarlos. */
+  async newOrganizationValues() {
+    const locale = String(await this.get('general.default_locale')).trim();
+    const currency = String(await this.get('general.default_currency'))
+      .trim()
+      .toUpperCase();
+    return {
+      locale: /^[a-z]{2}(-[A-Z]{2})?$/.test(locale) ? locale : 'es',
+      billingCurrency: /^[A-Z]{3}$/.test(currency) ? currency : 'EUR',
+      notifyNewReviews: (await this.get('notifications.default_new_reviews')) !== false,
+      notifyNegativeReviews: (await this.get('notifications.default_negative_reviews')) !== false,
+    };
   }
 
   async allowLowRatingResolution(): Promise<boolean> {

@@ -1,5 +1,6 @@
 'use client';
 
+import Image from 'next/image';
 import { useParams } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import AnalyticsTracker from '../../../../components/public/AnalyticsTracker';
@@ -11,7 +12,7 @@ import {
   formatVerificationDate,
 } from '../../../../components/public/verification-labels';
 import { Badge } from '../../../../components/ui';
-import { ApiError, api, type PublicVerification } from '../../../../lib/api';
+import { ApiError, api, resolveAssetUrl, type PublicVerification } from '../../../../lib/api';
 
 export default function PublicProjectsPage() {
   const params = useParams<{ slug: string }>();
@@ -80,8 +81,19 @@ export default function PublicProjectsPage() {
             {data.projects.map((project) => (
               <article
                 key={project.id}
-                className="rounded-2xl border border-slate-200 bg-white p-5"
+                className="overflow-hidden rounded-2xl border border-slate-200 bg-white p-5"
               >
+                {project.imageUrl && (
+                  <div className="relative -mx-5 -mt-5 mb-4 h-44 bg-slate-100">
+                    <Image
+                      src={resolveAssetUrl(project.imageUrl) ?? project.imageUrl}
+                      alt={project.name}
+                      fill
+                      sizes="(max-width: 640px) 100vw, 50vw"
+                      className="object-cover"
+                    />
+                  </div>
+                )}
                 <div className="flex items-start justify-between gap-2">
                   <h2 className="text-base font-bold text-slate-900">{project.name}</h2>
                   <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">

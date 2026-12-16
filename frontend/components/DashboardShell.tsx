@@ -6,6 +6,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { useAuth } from '../lib/auth-context';
 import { ROLE_LABELS } from '../lib/roles';
 import NotificationBell from './NotificationBell';
+import { Alert } from './ui';
 
 export type NavKey =
   | 'overview'
@@ -146,6 +147,9 @@ const VERIFIER_NAV: NavItem[] = [
   { key: 'profileEdit', label: 'Mi cuenta', icon: 'account_circle', href: '/app/perfil/cuenta' },
 ];
 
+/** Secciones que sigue viendo una empresa suspendida (la API bloquea el resto). */
+const SUSPENDED_KEYS: NavKey[] = ['membership', 'support', 'profileEdit', 'security'];
+
 const SIDEBAR_STORAGE_KEY = 'fiverten.sidebar.collapsed';
 
 export default function DashboardShell({
@@ -258,6 +262,11 @@ export default function DashboardShell({
       : isSupportAgent
         ? SUPPORT_NAV
         : TENANT_NAV;
+  const isStaff = isSuperAdmin || isVerifier || isSupportAgent;
+  const suspended = !isStaff && Boolean(organization?.isSuspended);
+  const navItems = suspended
+    ? visibleNav.filter((item) => SUSPENDED_KEYS.includes(item.key))
+    : visibleNav;
 
   return (
     <div className="flex-1 flex min-h-screen bg-slate-50 text-slate-900">
@@ -317,7 +326,7 @@ export default function DashboardShell({
         </div>
 
         <nav className="mt-6 min-h-0 flex-1 space-y-1 overflow-y-auto px-3">
-          {visibleNav.map((item) => (
+          {navItems.map((item) => (
             <button
               key={item.key}
               type="button"
@@ -326,7 +335,7 @@ export default function DashboardShell({
                 router.push(item.href);
               }}
               className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition ${
-                active === item.key
+                active === item.key || (active === 'security' && item.key === 'users')
                   ? 'bg-blue-600 text-white'
                   : 'text-slate-400 hover:bg-white/5 hover:text-white'
               }`}
@@ -457,7 +466,17 @@ export default function DashboardShell({
           </div>
         </header>
 
-        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-6">{children}</main>
+        <main className="min-w-0 flex-1 px-4 py-5 sm:px-6 sm:py-6">
+          {suspended && (
+            <div className="mx-auto mb-5 max-w-3xl">
+              <Alert tone="error">
+                Tu empresa está suspendida: su perfil y su sello no están activos. Solo puedes usar
+                Plan y facturación y Soporte. Escríbenos desde Soporte para reactivarla.
+              </Alert>
+            </div>
+          )}
+          {suspended && !SUSPENDED_KEYS.includes(active) ? null : children}
+        </main>
       </div>
     </div>
   );

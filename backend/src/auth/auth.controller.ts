@@ -8,16 +8,19 @@ import {
   Param,
   Patch,
   Post,
+  Query,
   Req,
   Res,
   UseGuards,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { JwtService } from '@nestjs/jwt';
 import { Throttle } from '@nestjs/throttler';
 import type { CookieOptions, Request, Response } from 'express';
 import { CurrentUser } from './decorators/current-user.decorator';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
+import { GoogleSignupDto } from './dto/google-signup.dto';
 import { LoginDto } from './dto/login.dto';
 import { DisableMfaDto, EnableMfaDto, VerifyMfaLoginDto } from './dto/mfa.dto';
 import { RegisterDto } from './dto/register.dto';
@@ -26,6 +29,7 @@ import { UpdateProfileDto } from './dto/update-profile.dto';
 import { VerifyEmailDto } from './dto/verify-email.dto';
 import { JwtAuthGuard } from './guards/jwt-auth.guard';
 import { AuthService } from './auth.service';
+import { GoogleAuthError, GoogleOAuthService } from './google-oauth.service';
 
 interface AuthResult {
   accessToken: string | null;
@@ -36,13 +40,140 @@ interface AuthResult {
 
 // Debe coincidir con SESSION_HINT_COOKIE en frontend/middleware.ts.
 const SESSION_HINT_COOKIE = 'fiverten_session';
+// Estado de un intento de login con Google (state, nonce, PKCE), firmado.
+const GOOGLE_STATE_COOKIE = 'fiverten_google_oauth';
+const GOOGLE_STATE_TTL_MS = 10 * 60 * 1000;
+
+interface GoogleAttemptState {
+  state: string;
+  nonce: string;
+  verifier: string;
+  mode: 'login' | 'register';
+  next: string;
+}
+
+/** Solo rutas internas como destino tras el login (evita redirecciones abiertas). */
+function safeNext(value: unknown): string {
+  const next = typeof value === 'string' ? value : '';
+  if (!next.startsWith('/') || next.startsWith('//') || next.startsWith('/\\')) return '';
+  return next.slice(0, 500);
+}
 
 @Controller('auth')
 export class AuthController {
   constructor(
     private readonly auth: AuthService,
     private readonly config: ConfigService,
+    private readonly google: GoogleOAuthService,
+    private readonly jwt: JwtService,
   ) {}
+
+  /** Proveedores de acceso disponibles (para mostrar u ocultar los botones). */
+  @Get('providers')
+  providers() {
+    return { google: this.google.enabled };
+  }
+
+  // ---------------------------------------------------------------------------
+  // Inicio de sesión con Google (redirecciones de navegador, no fetch)
+  // ---------------------------------------------------------------------------
+  @Get('google/start')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async googleStart(
+    @Query('mode') mode: string | undefined,
+    @Query('next') next: string | undefined,
+    @Res() res: Response,
+  ) {
+    if (!this.google.enabled) {
+      return res.redirect(this.googleResultUrl({ error: 'not_configured' }));
+    }
+    const attempt = this.google.createAttempt();
+    const state: GoogleAttemptState = {
+      state: attempt.state,
+      nonce: attempt.nonce,
+      verifier: attempt.verifier,
+      mode: mode === 'register' ? 'register' : 'login',
+      next: safeNext(next),
+    };
+    const signed = await this.jwt.signAsync(
+      { ...state, purpose: 'google_oauth' },
+      { secret: this.googleStateSecret, expiresIn: '10m' },
+    );
+    res.cookie(GOOGLE_STATE_COOKIE, signed, {
+      ...this.cookieOptions(new Date(Date.now() + GOOGLE_STATE_TTL_MS)),
+      // Debe viajar en la vuelta desde accounts.google.com (navegación entre sitios).
+      sameSite: 'lax',
+    });
+    return res.redirect(this.google.authorizationUrl(attempt));
+  }
+
+  @Get('google/callback')
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
+  async googleCallback(@Req() req: Request, @Res() res: Response) {
+    const query = req.query as Record<string, string | undefined>;
+    const raw = req.cookies?.[GOOGLE_STATE_COOKIE] as string | undefined;
+    res.clearCookie(GOOGLE_STATE_COOKIE, { ...this.clearCookieOptions(), sameSite: 'lax' });
+
+    let attempt: GoogleAttemptState | null = null;
+    try {
+      const payload = raw
+        ? await this.jwt.verifyAsync<GoogleAttemptState & { purpose?: string }>(raw, {
+            secret: this.googleStateSecret,
+          })
+        : null;
+      attempt = payload?.purpose === 'google_oauth' ? payload : null;
+    } catch {
+      attempt = null;
+    }
+
+    if (query.error) {
+      // access_denied = el usuario canceló en la pantalla de Google.
+      return res.redirect(
+        this.googleResultUrl({
+          error: query.error === 'access_denied' ? 'cancelled' : 'google_error',
+          mode: attempt?.mode,
+        }),
+      );
+    }
+    if (!attempt || !query.state || query.state !== attempt.state || !query.code) {
+      return res.redirect(this.googleResultUrl({ error: 'invalid_state', mode: attempt?.mode }));
+    }
+
+    try {
+      const profile = await this.google.exchangeCode(query.code, attempt.verifier, attempt.nonce);
+      const outcome = await this.auth.googleSignIn(profile, this.context(req));
+      if (outcome.kind === 'session') {
+        this.settle(res, outcome.result);
+        return res.redirect(this.googleResultUrl({ status: 'ok', next: attempt.next }));
+      }
+      if (outcome.kind === 'mfa') {
+        return res.redirect(
+          this.googleResultUrl({ status: 'mfa', next: attempt.next }, { mfa: outcome.mfaToken }),
+        );
+      }
+      return res.redirect(
+        this.googleResultUrl(
+          { status: 'signup', email: profile.email },
+          { ticket: outcome.ticket },
+        ),
+      );
+    } catch (error) {
+      const code = error instanceof GoogleAuthError ? error.code : 'failed';
+      return res.redirect(this.googleResultUrl({ error: code, mode: attempt.mode }));
+    }
+  }
+
+  /** Alta de empresa tras volver de Google sin cuenta previa. */
+  @Post('google/complete')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  async googleComplete(
+    @Body() dto: GoogleSignupDto,
+    @Req() req: Request,
+    @Res({ passthrough: true }) res: Response,
+  ) {
+    const result = await this.auth.completeGoogleSignup(dto.ticket, dto, this.context(req));
+    return this.settle(res, result);
+  }
 
   @Post('register')
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
@@ -241,6 +372,28 @@ export class AuthController {
       });
     }
     return publicResult;
+  }
+
+  /**
+   * URL de la página /auth/google del frontend. Los tokens de un solo uso van
+   * en el fragmento (#) para que no lleguen a servidores ni a los logs.
+   */
+  private googleResultUrl(
+    query: Record<string, string | undefined>,
+    fragment?: Record<string, string>,
+  ): string {
+    const base = (this.config.get<string>('FRONTEND_URL') ?? 'http://localhost:3000').replace(
+      /\/+$/,
+      '',
+    );
+    const params = new URLSearchParams();
+    for (const [key, value] of Object.entries(query)) if (value) params.set(key, value);
+    const hash = fragment ? `#${new URLSearchParams(fragment).toString()}` : '';
+    return `${base}/auth/google?${params.toString()}${hash}`;
+  }
+
+  private get googleStateSecret(): string {
+    return `${this.config.get<string>('JWT_ACCESS_SECRET') ?? ''}:google-oauth`;
   }
 
   private clearCookies(res: Response) {

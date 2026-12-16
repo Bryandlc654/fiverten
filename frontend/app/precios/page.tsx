@@ -3,7 +3,8 @@
 import { useEffect, useState } from 'react';
 import PublicShell from '../../components/public/PublicShell';
 import { Alert, Badge } from '../../components/ui';
-import { ApiError, api, type AdminPlan } from '../../lib/api';
+import { planHighlights } from '../../lib/plan-features';
+import { ApiError, api, isCustomPlan, type AdminPlan } from '../../lib/api';
 
 export default function PricingPage() {
   const [plans, setPlans] = useState<AdminPlan[] | null>(null);
@@ -51,24 +52,34 @@ export default function PricingPage() {
                   )}
                 </div>
                 <p className="mt-2 text-3xl font-bold text-slate-900">
-                  {plan.priceMonthly > 0 ? `${plan.priceMonthly} €` : 'Personalizado'}
+                  {plan.priceMonthly > 0
+                    ? `${plan.priceMonthly} €`
+                    : isCustomPlan(plan)
+                      ? 'A medida'
+                      : 'Gratis'}
                   {plan.priceMonthly > 0 && (
                     <span className="text-sm font-medium text-slate-500">/mes</span>
                   )}
                 </p>
                 <p className="mt-2 min-h-[48px] text-sm text-slate-600">{plan.description}</p>
-                <ul className="mt-4 space-y-2 text-sm text-slate-700">
+                <ul className="mb-auto mt-4 space-y-2 text-sm text-slate-700">
                   <li>{plan.reviewLimit ? `${plan.reviewLimit} reseñas` : 'Reseñas ilimitadas'}</li>
-                  <li>{plan.userLimit ? `${plan.userLimit} usuarios` : 'Usuarios ilimitados'}</li>
                   <li>
-                    {plan.features.resolutions ? 'Resolución de incidencias' : 'Sin resolución'}
+                    {plan.userLimit
+                      ? `${plan.userLimit} ${plan.userLimit === 1 ? 'usuario' : 'usuarios'}`
+                      : 'Usuarios ilimitados'}
                   </li>
-                  <li>{plan.features.qr ? 'Código QR' : 'Sin QR'}</li>
-                  <li>{plan.features.widgets ? 'Widgets para tu web' : 'Sin widgets'}</li>
+                  {planHighlights(plan).map((item) => (
+                    <li key={item.label} className={item.included ? '' : 'text-slate-400'}>
+                      {item.included
+                        ? item.label
+                        : `Sin ${item.label.charAt(0).toLowerCase()}${item.label.slice(1)}`}
+                    </li>
+                  ))}
                 </ul>
                 <a
                   href="/register"
-                  className="mt-auto inline-flex justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600"
+                  className="mt-5 inline-flex justify-center rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-blue-600"
                 >
                   Empezar
                 </a>
