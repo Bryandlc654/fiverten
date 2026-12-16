@@ -78,6 +78,7 @@ el prefijo `/api`.
 | `settings` | Ajustes globales clave/valor, con caché de 30 s |
 | `configuration` | Catálogos (sectores, países, idiomas, motivos) y plantillas de correo |
 | `media` | Subida de imágenes |
+| `maintenance` | Reglas de borrado de datos caducados |
 | `mail` | Envío de correo |
 | `prisma` | Cliente de base de datos y contexto RLS |
 | `common` | Cifrado, tokens, contraseñas, TOTP, roles y validación de URL |
@@ -97,7 +98,7 @@ Comportamiento común, definido en `app.setup.ts` y `app.module.ts`:
 
 | Tarea | Cuándo | Qué hace |
 |---|---|---|
-| `paypal-subscription-expiry` | 02:15 UTC | Vencimientos de planes pagados con PayPal |
+| `paypal-subscription-expiry` | 02:15 UTC | Vencimientos de planes pagados con PayPal y cancelaciones al final del periodo |
 | `verification-renewal-reminders` | 09:00 Madrid | Correo para renovar la verificación, una vez por fecha de caducidad |
 
 ### Scripts de mantenimiento
@@ -107,7 +108,7 @@ Comportamiento común, definido en `app.setup.ts` y `app.module.ts`:
 | `npm run db:rls` | Crea o actualiza el rol `fiverten_app` y todas las políticas. Se puede repetir |
 | `npm run db:seed` | Super admin, planes, catálogos y ajustes |
 | `npm run db:seed:demo` | Empresa de demostración; borra y recrea sus datos |
-| `npm run db:retention` | Borra tokens e invitaciones caducados, reseñas sin confirmar (7 días) e intentos de acceso (90 días) |
+| `npm run db:retention` | Borra tokens e invitaciones caducados, reseñas sin confirmar (7 días) e intentos de acceso (90 días). La lanza cada día `backup.sh` |
 | `npm run db:encrypt-files` | Cifra los archivos antiguos guardados sin cifrar |
 
 > **Cuidado con `db:seed` en producción:** sobrescribe nombre, precios, límites y
@@ -248,10 +249,11 @@ Activación y diagnóstico: [security/RLS.md](security/RLS.md).
 | Indicador de sesión | Cookie `fiverten_session`, sin datos sensibles | Igual que el refresco |
 
 - **Rotación:** cada renovación invalida el token de refresco anterior. Si uno ya usado
-  vuelve a aparecer, se revoca la sesión por posible robo.
+  vuelve a aparecer, se revoca la sesión por posible robo. Hay un margen de 10 segundos
+  para que dos pestañas puedan renovar a la vez.
 - **Revocación inmediata:** en cada petición se comprueban en la base el usuario, la
   sesión y la membresía. El rol se lee de la base, no del JWT.
-- **Bloqueo:** 5 fallos seguidos bloquean la cuenta 15 minutos. También cuentan los
+- **Bloqueo:** 5 fallos seguidos bloquean la cuenta 15 minutos; después se cuenta de cero. También cuentan los
   códigos 2FA erróneos.
 - **Contraseñas:** Argon2id. Los hashes bcrypt antiguos se convierten al iniciar sesión.
 - **Cambio de contraseña:** cierra las demás sesiones. Restablecerla por correo las
@@ -260,8 +262,8 @@ Activación y diagnóstico: [security/RLS.md](security/RLS.md).
 ### Segundo factor (TOTP)
 
 Con 2FA activo, la contraseña o Google devuelven un reto de 5 minutos que se completa
-en `POST /auth/mfa/verify`. En producción es obligatorio para el super admin y los
-verificadores: sin él, las rutas con `StaffMfaGuard` responden 403 `MFA_REQUIRED`.
+en `POST /auth/mfa/verify`. En producción es obligatorio para el super admin, los
+verificadores y los agentes de soporte: sin él, las rutas con `StaffMfaGuard` responden 403 `MFA_REQUIRED`.
 
 ### Google
 
@@ -281,7 +283,9 @@ Rol dentro de la empresa. Cada nivel incluye los inferiores:
 | `editor` | Editar el perfil y las sedes, responder reseñas, enviar solicitudes de reseña, y gestionar documentos, proyectos y clientes |
 | `viewer` | Consultar y abrir tickets de soporte |
 
-La propiedad no es un rol, sino la marca `isOwner` sobre una membresía `admin`.
+La propiedad no es un rol, sino la marca `isOwner` sobre una membresía `admin`. La API
+impide dejar a una empresa sin propietario `admin` activo, y a la plataforma sin super
+admin activo.
 
 Marcas globales del usuario, independientes de la empresa:
 
@@ -294,6 +298,14 @@ Marcas globales del usuario, independientes de la empresa:
 En el código se combinan `JwtAuthGuard`, `RolesGuard` con `@Roles('editor')`,
 `PlatformAdminGuard` con `@PlatformAdmin()`, `VerificationReviewerGuard` con
 `@VerificationReviewer()`, `SupportStaffGuard` y `StaffMfaGuard`.
+
+### Empresa suspendida
+
+Una empresa con `isActive = false` o estado `suspended` o `inactive` solo puede usar
+facturación y soporte, además de la cuenta personal de cada usuario. `JwtAuthGuard`
+responde 403 `ORGANIZATION_SUSPENDED` en el resto de rutas `organizations/…` y en las
+subidas `media/organization-…`. Una ruta de empresa que deba seguir abierta necesita
+`@AllowSuspended()`. Su sello deja de mostrarse como verificado.
 
 ## 7. Flujos de negocio
 
@@ -316,14 +328,16 @@ stateDiagram-v2
 
 - El enlace de confirmación dura 7 días. Un mismo correo solo puede reseñar a una
   empresa una vez cada 30 días.
-- **Señales de fraude:** 3 o más reseñas previas a la misma empresa desde la misma IP
-  en 24 horas, o enlaces en el texto.
+- **Señales de fraude:** `reviews.max_reviews_per_ip_day` o más reseñas previas (3 por
+  defecto) a la misma empresa desde la misma IP en 24 horas, o enlaces en el texto.
 - Una reseña reportada sigue visible hasta que se decide. `reject` y `hide` exigen motivo.
 - El estado visible se calcula a partir de columnas independientes: `lifecycle_status`,
   `visibility` y `moderation_status`. Las transiciones están en
   `reviews/review-states.ts`.
 - **Nivel de verificación:** `identified` (solo correo), `confirmed` (llegó por un
   enlace personalizado o un proyecto) o `verified` (revisada por FIVERTEN).
+- Solo los proyectos con visibilidad `public` se ofrecen en el formulario y aparecen en
+  la reseña. El proyecto pasa a `confirmed` cuando el cliente confirma su correo.
 - En público nunca salen el correo ni la IP del autor, y el apellido se reduce a su inicial.
 
 ### 7.2 Caso de evidencias
@@ -375,7 +389,8 @@ stateDiagram-v2
   público activo; los documentos obligatorios (por defecto identidad, fiscal y
   domicilio) y al menos un proyecto. Se configura en los ajustes `verification.*`.
 - **Al aprobar:** la empresa queda `verified` durante 365 días (configurable), se activa
-  el sello y se registra un evento de auditoría.
+  el sello y se registra un evento de auditoría. La misma validez se aplica cuando el
+  super admin verifica a mano desde la ficha de la empresa.
 - **Al revocar:** la verificación pasa a caducada y el sello, a revocado.
 - **Caducidad:** se calcula al leer (`effectiveVerificationStatus`), sin tarea
   programada. La renovación se abre 30 días antes.
@@ -401,7 +416,29 @@ Muestran el estado actual de la empresa, con cachés de 1 y 2 minutos. Admiten e
 | Enterprise | A medida | A medida | Sin límite | Sin límite |
 
 Valores en producción a 16/12/2026. Se editan en **Membresías → Planes**. La API aplica
-los límites de reseñas y usuarios.
+los límites de reseñas y usuarios:
+
+- Solo consumen cupo las reseñas con el correo confirmado.
+- Una suscripción `cancelled` o `expired` aplica los límites de Free.
+- Reactivar a un miembro cuenta como añadir un usuario.
+
+Funciones de cada plan (`plans.features`, editables en **Membresías → Planes**):
+
+| Función | Clave | Free | Starter | Business | Enterprise |
+|---|---|---|---|---|---|
+| Código QR | `qr` | No | Sí | Sí | Sí |
+| Campañas de reseñas | `campaigns` | No | Sí | Sí | Sí |
+| Abrir incidencias | `resolutions` | No | Sí | Sí | Sí |
+| Widget | `widgets` | No | No | Sí | Sí |
+| Analítica | `analytics` | `basic`: 30 días, sin fuentes | `standard`: 90 días | `advanced`: 365 días | `advanced` |
+| Soporte prioritario | `prioritySupport` | No | No | No | Sí: sus tickets entran como mínimo en prioridad alta |
+
+- `BillingService.assertFeature` responde 403 `PLAN_FEATURE_REQUIRED`. El widget de un plan
+  que no lo incluye deja de mostrarse. El QR se genera en el navegador a partir de una URL
+  pública, así que solo se limita en la pantalla.
+- Responder reseñas, el sello y las solicitudes individuales están en todos los planes.
+- Las incidencias ya abiertas se pueden terminar aunque se pierda el plan.
+- `features.api` (Enterprise) no hace nada: no existe una API para clientes.
 
 Una empresa solo puede activar sin pagar el plan con código `free`. Cualquier otro plan
 con precio 0 se considera **a medida** (como Enterprise) y solo lo asigna el super admin
@@ -429,8 +466,9 @@ sequenceDiagram
 - La activación bloquea la fila del pago y no se repite, aunque lleguen a la vez el
   retorno del comprador y el webhook.
 - **Al vencer**, la suscripción pasa a `past_due` y, tras 7 días de gracia, vuelve a
-  Free. Si se había cancelado, vuelve a Free sin gracia. Solo afecta a suscripciones
-  cuyo último pago fue por PayPal.
+  Free. Solo afecta a suscripciones cuyo último pago fue por PayPal.
+- **Una cancelación al final del periodo** vuelve a Free sin gracia, sea cual sea la
+  forma de pago, también en planes asignados a mano.
 - **Un reembolso** marca el pago como `refunded`, pero no retira el plan: hay que
   revisarlo a mano.
 - PayPal no admite todas las monedas (por ejemplo, PEN). La lista está en
@@ -552,7 +590,8 @@ verificación…) no son variables: se cambian en **Configuración** del panel.
 - Las de navegador necesitan antes `npm run build` en el backend. Para sembrar datos
   usan `E2E_DATABASE_URL`, que debe ser siempre una base local.
 - Las pruebas de la API simulan PayPal y Google.
-- No hay integración continua: hay que lanzarlas a mano antes de desplegar.
+- GitHub Actions (`.github/workflows/ci.yml`) ejecuta tipos, estilo, pruebas de la API y
+  compilación del frontend. Las de navegador se lanzan a mano antes de desplegar.
 
 ## 12. Producción y operación
 
@@ -620,18 +659,8 @@ Comprobado en el código y en el servidor el 16/12/2026.
 
 **Conviene corregir**
 
-1. **La limpieza de datos no se ejecuta.** `db:retention` no está programada en el
-   servidor; solo hay cron para las copias.
-2. **Las características de los planes no se aplican.** `features` (QR, resoluciones,
-   widgets, analítica) solo se muestra en `/precios`; la API no restringe nada.
-3. **Hay ajustes sin efecto en la API.** El panel los guarda, pero ningún proceso del
-   backend los aplica: `reviews.max_reviews_per_ip_day` (el límite está fijo en 3),
-   `reviews.require_email_confirmation`, `notifications.default_new_reviews`,
-   `notifications.default_negative_reviews`, `general.maintenance_mode`,
-   `general.default_locale` y `general.default_currency`.
-4. **Soporte no exige 2FA.** Las rutas `/support` no usan `StaffMfaGuard`.
-5. **Una prueba falla:** `profile.e2e-spec.ts` usa un avatar externo que la validación
-   actual rechaza.
+1. **La API e integraciones de Enterprise no existen.** Las menciona la descripción del
+   plan.
 
 **Límites conocidos**
 
@@ -640,4 +669,3 @@ Comprobado en el código y en el servidor el 16/12/2026.
 - **Copias diarias, sin recuperación a un momento concreto:** se puede perder hasta un
   día de datos.
 - **Sin antivirus en producción:** los archivos quedan como `not_scanned`.
-- **Sin integración continua.**

@@ -23,7 +23,7 @@ Los cuerpos admitidos están en los DTO de cada módulo, y las respuestas, tipad
 | Miembro | Usuario con empresa, sea cual sea su rol |
 | Rol `editor` / Rol `admin` | Ese rol o uno superior en la empresa. El super admin también pasa |
 | Super admin, Verificador | Equipo FIVERTEN, con 2FA obligatorio en producción. El super admin puede usar las rutas de verificador |
-| Soporte | Agentes de soporte y super admin |
+| Soporte | Agentes de soporte y super admin, con 2FA obligatorio en producción |
 
 **Columna Límite:** peticiones por minuto e IP. Vacía, se aplica el general de 100.
 
@@ -39,7 +39,7 @@ Los cuerpos admitidos están en los DTO de cada módulo, y las respuestas, tipad
 |---|---|
 | 400 | Datos no válidos o acción no permitida en el estado actual |
 | 401 | Falta la sesión, ha caducado o se ha revocado |
-| 403 | Sin permiso, límite del plan, origen no permitido o falta el 2FA (`code: MFA_REQUIRED`) |
+| 403 | Sin permiso, límite del plan, origen no permitido falta el 2FA (`code: MFA_REQUIRED`), función no incluida en el plan (`code: PLAN_FEATURE_REQUIRED`) o empresa suspendida (`code: ORGANIZATION_SUSPENDED`) |
 | 404 | No existe, o pertenece a otra empresa |
 | 409 | Conflicto: dato duplicado |
 | 429 | Demasiadas peticiones |

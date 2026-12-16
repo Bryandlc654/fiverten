@@ -19,6 +19,7 @@ import { generateTotpSecret, otpauthUrl, verifyTotp } from '../common/totp';
 import { hashToken, randomToken } from '../common/tokens';
 import { buildUniqueSlug, buildUniqueUsername } from '../common/unique';
 import { MailService } from '../mail/mail.service';
+import { isOrganizationSuspended } from '../common/organization-status';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlatformSettingsService } from '../settings/settings.service';
 import { LoginDto } from './dto/login.dto';
@@ -49,6 +50,9 @@ interface SessionSubject {
   isSupportAgent: boolean;
   isVerifier: boolean;
 }
+
+/** Margen para aceptar un refresh token recién rotado (peticiones simultáneas). */
+const REFRESH_REUSE_GRACE_MS = 10_000;
 
 @Injectable()
 export class AuthService {
@@ -135,7 +139,7 @@ export class AuthService {
   }
 
   /** Crea organización + roles + plan Free + usuario propietario. */
-  private createOwnerAccount(input: {
+  private async createOwnerAccount(input: {
     email: string;
     passwordHash: string;
     companyName: string;
@@ -148,6 +152,7 @@ export class AuthService {
     emailVerifiedAt?: Date;
     avatarUrl?: string | null;
   }) {
+    const initialValues = await this.settings.newOrganizationValues();
     const email = input.email;
     return this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
       const organization = await tx.organization.create({
@@ -161,6 +166,7 @@ export class AuthService {
           phone: input.phone?.trim() || null,
           status: 'active',
           isActive: true,
+          ...initialValues,
         },
       });
 
@@ -439,7 +445,7 @@ export class AuthService {
     }
 
     if (!passwordCheck.valid) {
-      await this.handleFailedLogin(user.id, user.failedLoginCount, email, ctx);
+      await this.handleFailedLogin(user, email, ctx);
       throw new UnauthorizedException('Credenciales inválidas');
     }
 
@@ -619,7 +625,7 @@ export class AuthService {
     }
 
     if (!this.checkMfaCode(user.mfaSecretEncrypted, code)) {
-      await this.handleFailedLogin(user.id, user.failedLoginCount, user.email, ctx);
+      await this.handleFailedLogin(user, user.email, ctx);
       throw new UnauthorizedException('El código de verificación no es correcto');
     }
 
@@ -651,7 +657,9 @@ export class AuthService {
     }
 
     // Reutilización de un token ya rotado => posible robo: se revoca toda la familia.
-    if (token.isUsed) {
+    // Se tolera justo después de rotar: dos pestañas comparten la cookie y pueden
+    // renovar a la vez, o la página se recarga antes de guardar la nueva.
+    if (token.isUsed && !this.isRecentRotation(token.usedAt)) {
       await this.revokeFamily(token.familyId, token.sessionId, 'refresh_token_reuse');
       this.logger.warn(`Reutilización de refresh token detectada (user=${token.userId})`);
       throw new UnauthorizedException('Sesión comprometida. Vuelve a iniciar sesión.');
@@ -674,15 +682,21 @@ export class AuthService {
     const newRefreshToken = randomToken(48);
 
     // Rotación atómica: el token se "reclama" con un UPDATE condicional. Si dos
-    // peticiones llegan a la vez, solo una obtiene count === 1; la otra se trata
-    // como reutilización (igual que un token ya rotado).
+    // peticiones llegan a la vez, solo una obtiene count === 1; la otra recibe su
+    // propio token de la misma familia, salvo que la sesión se haya revocado.
     const rotated = await this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
       const claimed = await tx.refreshToken.updateMany({
         where: { id: token.id, isUsed: false, revokedAt: null },
         data: { isUsed: true, usedAt: new Date() },
       });
       if (claimed.count !== 1) {
-        return false;
+        const current = await tx.refreshToken.findUnique({
+          where: { id: token.id },
+          select: { revokedAt: true, usedAt: true },
+        });
+        if (!current || current.revokedAt || !this.isRecentRotation(current.usedAt)) {
+          return false;
+        }
       }
       const created = await tx.refreshToken.create({
         data: {
@@ -693,17 +707,17 @@ export class AuthService {
           expiresAt: refreshExpiresAt,
         },
       });
-      await tx.refreshToken.update({
-        where: { id: token.id },
-        data: { replacedByTokenId: created.id },
-      });
+      if (claimed.count === 1) {
+        await tx.refreshToken.update({
+          where: { id: token.id },
+          data: { replacedByTokenId: created.id },
+        });
+      }
       return true;
     });
 
     if (!rotated) {
-      await this.revokeFamily(token.familyId, token.sessionId, 'refresh_token_reuse');
-      this.logger.warn(`Rotación concurrente de refresh token (user=${token.userId})`);
-      throw new UnauthorizedException('Sesión comprometida. Vuelve a iniciar sesión.');
+      throw new UnauthorizedException('La sesión ha sido revocada');
     }
 
     const newAccessToken = await this.signAccessToken(
@@ -795,6 +809,7 @@ export class AuthService {
             email: organization.email,
             phone: organization.phone,
             status: organization.status,
+            isSuspended: isOrganizationSuspended(organization),
             verificationStatus: organization.verificationStatus,
             isPublic: organization.isPublic,
             allowContact: organization.allowContact,
@@ -1108,26 +1123,26 @@ export class AuthService {
   // Internos
   // ---------------------------------------------------------------------------
   private async handleFailedLogin(
-    userId: string,
-    currentCount: number,
+    user: { id: string; failedLoginCount: number; lockedUntil: Date | null },
     email: string,
     ctx: RequestContext,
   ): Promise<void> {
     const maxAttempts = Number(this.config.get<string>('MAX_FAILED_LOGINS') ?? 5);
     const lockMinutes = Number(this.config.get<string>('LOCK_MINUTES') ?? 15);
-    const failedCount = currentCount + 1;
+    // Solo se llega aquí sin bloqueo vigente: si hubo uno, ya terminó y se empieza de cero.
+    const failedCount = (user.lockedUntil ? 0 : user.failedLoginCount) + 1;
     const shouldLock = failedCount >= maxAttempts;
 
-    await this.prisma.withContext({ userId }, (tx) =>
+    await this.prisma.withContext({ userId: user.id }, (tx) =>
       tx.user.update({
-        where: { id: userId },
+        where: { id: user.id },
         data: {
           failedLoginCount: failedCount,
           lockedUntil: shouldLock ? new Date(Date.now() + lockMinutes * 60 * 1000) : null,
         },
       }),
     );
-    await this.recordAttempt(userId, email, 'login', false, 'invalid_password', ctx);
+    await this.recordAttempt(user.id, email, 'login', false, 'invalid_password', ctx);
   }
 
   private async getMfaUser(userId: string) {
@@ -1221,6 +1236,10 @@ export class AuthService {
     const accessToken = await this.signAccessToken(subject, session.id);
 
     return { accessToken, refreshToken, refreshExpiresAt };
+  }
+
+  private isRecentRotation(usedAt: Date | null): boolean {
+    return !!usedAt && Date.now() - usedAt.getTime() < REFRESH_REUSE_GRACE_MS;
   }
 
   private async revokeFamily(
@@ -1351,6 +1370,7 @@ export class AuthService {
             tradeName: organization.tradeName,
             slug: organization.slug,
             status: organization.status,
+            isSuspended: isOrganizationSuspended(organization),
             verificationStatus: organization.verificationStatus,
           }
         : null,

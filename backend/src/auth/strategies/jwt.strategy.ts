@@ -2,6 +2,7 @@ import { Injectable, UnauthorizedException } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { PassportStrategy } from '@nestjs/passport';
 import { ExtractJwt, Strategy } from 'passport-jwt';
+import { isOrganizationSuspended } from '../../common/organization-status';
 import { PrismaService } from '../../prisma/prisma.service';
 
 export interface JwtPayload {
@@ -21,6 +22,8 @@ export interface AuthenticatedUser {
   userId: string;
   email: string;
   organizationId: string | null;
+  /** La empresa está suspendida: solo puede usar facturación y soporte. */
+  organizationSuspended: boolean;
   role: string | null;
   isOwner: boolean;
   isSuperAdmin: boolean;
@@ -35,6 +38,7 @@ interface ActiveMembership {
   organizationId: string;
   isOwner: boolean;
   role: { baseRole: string | null };
+  organization: { status: string; isActive: boolean };
 }
 
 @Injectable()
@@ -59,12 +63,16 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     // Sin organización (p. ej. el super admin) no hay membresía que leer.
     const membershipQuery = {
       where: { organizationId: payload.org ?? undefined, isActive: true },
-      include: { role: { select: { baseRole: true } } },
+      include: {
+        role: { select: { baseRole: true } },
+        organization: { select: { status: true, isActive: true } },
+      },
       take: payload.org ? 1 : 0,
     };
 
     const { user, sessionValid } = await this.prisma.withContext(
-      { userId: payload.sub },
+      // orgId permite leer el estado de la empresa; el acceso lo decide la membresía.
+      { userId: payload.sub, orgId: payload.org },
       async (tx) => {
         if (!payload.sid) {
           const found = await tx.user.findUnique({
@@ -101,6 +109,7 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
       // Si la membresía ya no existe o está inactiva (expulsión, desactivación),
       // el usuario pierde el acceso a la organización en la siguiente petición.
       organizationId: membership?.organizationId ?? null,
+      organizationSuspended: membership ? isOrganizationSuspended(membership.organization) : false,
       role: membership?.role.baseRole ?? null,
       isOwner: membership?.isOwner ?? false,
       isSuperAdmin: user.isSuperAdmin,

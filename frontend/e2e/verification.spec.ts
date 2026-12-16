@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { canSeed, db } from './helpers/db';
 import { loginInBrowser, seedOrganization } from './helpers/seed';
 
 const PDF = {
@@ -12,6 +13,7 @@ test.describe('Sello y verificación', () => {
     page,
     request,
   }) => {
+    test.skip(!canSeed(), 'Define E2E_DATABASE_URL para completar el perfil');
     const organization = await seedOrganization(request, 'Verificación E2E SL');
     await loginInBrowser(page, organization);
 
@@ -30,7 +32,7 @@ test.describe('Sello y verificación', () => {
     await expect(page.getByRole('button', { name: 'Enviar solicitud a FIVERTEN' })).toBeDisabled();
     await expect(page.getByLabel('Nombre del proyecto')).toHaveCount(0);
 
-    await page.getByRole('link', { name: /Añadir proyectos/ }).click();
+    await page.getByRole('link', { name: 'Añadir proyectos →' }).click();
     await expect(page).toHaveURL(/\/app\/proyectos$/);
 
     await page.getByLabel('Nombre del proyecto').fill('Proyecto E2E');
@@ -45,6 +47,14 @@ test.describe('Sello y verificación', () => {
     await page.goto('/app/sello');
     await expect(page.getByText('Faltan proyectos.')).toHaveCount(0);
     await expect(page.getByText(/de \d+ proyecto\(s\) registrados/)).toBeVisible();
+
+    // Con el perfil incompleto tampoco se puede enviar.
+    await expect(page.getByRole('button', { name: 'Enviar solicitud a FIVERTEN' })).toBeDisabled();
+    await db().organization.update({
+      where: { slug: organization.slug },
+      data: { taxId: 'B12345678', description: 'Empresa de prueba E2E', isPublic: true },
+    });
+    await page.reload();
 
     page.on('dialog', (dialog) => dialog.accept());
     await page.getByRole('button', { name: 'Enviar solicitud a FIVERTEN' }).click();

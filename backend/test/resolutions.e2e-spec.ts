@@ -91,7 +91,7 @@ describe('FIVERTEN Resolución de incidencias (e2e)', () => {
     });
 
     await prisma.$executeRawUnsafe(
-      'TRUNCATE TABLE "organizations","users","roles","organization_memberships","reviews","review_responses","review_resolutions","resolution_messages","review_reports","moderation_actions","sessions","refresh_tokens","email_verifications","auth_attempts" RESTART IDENTITY CASCADE',
+      'TRUNCATE TABLE "plans","organizations","users","roles","organization_memberships","reviews","review_responses","review_resolutions","resolution_messages","review_reports","moderation_actions","sessions","refresh_tokens","email_verifications","auth_attempts" RESTART IDENTITY CASCADE',
     );
 
     const registered = await http()

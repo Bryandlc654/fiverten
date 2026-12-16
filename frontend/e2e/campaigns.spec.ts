@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test';
+import { assignPlan, canSeed } from './helpers/db';
 import { loginInBrowser, seedOrganization } from './helpers/seed';
 
 test.describe('Campañas de reseñas', () => {
@@ -6,7 +7,9 @@ test.describe('Campañas de reseñas', () => {
     page,
     request,
   }) => {
+    test.skip(!canSeed(), 'Define E2E_DATABASE_URL para asignar el plan');
     const organization = await seedOrganization(request, 'Campaña E2E SL');
+    await assignPlan(organization.slug, 'business');
     await loginInBrowser(page, organization);
 
     await page.goto('/app/clientes');

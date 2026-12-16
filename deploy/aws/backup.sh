@@ -12,3 +12,5 @@ test -s "$file"
 aws s3 cp "$file" "s3://${BACKUP_BUCKET}/postgres/fiverten-${stamp}.dump" --only-show-errors
 find backups -name 'fiverten-*.dump' -mtime +7 -delete
 echo "$(date -Is) ok $file $(stat -c %s "$file") bytes"
+# Limpieza de datos caducados, solo si la copia ha ido bien (docs/security/BACKUPS.md).
+docker compose exec -T api npm run -s db:retention

@@ -32,7 +32,7 @@ test.describe('Membresías del super admin', () => {
     const planName = `E2E ${stamp}`;
     const planCode = `e2e-${stamp}`;
     const dialog = page.getByRole('dialog', { name: /Nuevo plan/i });
-    await dialog.getByLabel(/Código/).fill(planCode);
+    await dialog.getByLabel('Código', { exact: true }).fill(planCode);
     await dialog.getByLabel(/Nombre/).fill(planName);
     await dialog.getByLabel(/Precio mensual/).fill('19');
     await dialog.getByLabel(/Precio anual/).fill('190');

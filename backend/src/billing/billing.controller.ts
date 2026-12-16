@@ -23,6 +23,7 @@ import type { Request } from 'express';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { PlatformAdmin } from '../auth/decorators/platform-admin.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
+import { AllowSuspended } from '../auth/decorators/allow-suspended.decorator';
 import { JwtAuthGuard } from '../auth/guards/jwt-auth.guard';
 import { StaffMfaGuard } from '../auth/guards/staff-mfa.guard';
 import { PlatformAdminGuard } from '../auth/guards/platform-admin.guard';
@@ -189,6 +190,7 @@ export class AdminPaypalController {
 
 @Controller('organizations/me')
 @UseGuards(JwtAuthGuard, RolesGuard)
+@AllowSuspended()
 export class CompanyBillingController {
   constructor(
     private readonly billing: BillingService,

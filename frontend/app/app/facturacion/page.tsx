@@ -13,6 +13,7 @@ import {
   type BillingCycle,
   type CompanySubscription,
 } from '../../../lib/api';
+import { planHighlights } from '../../../lib/plan-features';
 import { useAuth } from '../../../lib/auth-context';
 import { roleAtLeast } from '../../../lib/roles';
 
@@ -101,7 +102,12 @@ export default function MembershipPage() {
       : leavesCustom
         ? `¿Cambiar al plan ${plan.name}? Para volver a ${data?.plan?.name} tendrás que contactar con FIVERTEN.`
         : `¿Cambiar al plan ${plan.name}?`;
-    if (!window.confirm(message)) return;
+    const kept = planHighlights(plan).filter((item) => item.included);
+    const lost = (data?.plan ? planHighlights(data.plan) : [])
+      .filter((item) => item.included && !kept.some((other) => other.label === item.label))
+      .map((item) => item.label);
+    const warning = lost.length > 0 ? `\n\nDejarás de tener: ${lost.join(', ')}.` : '';
+    if (!window.confirm(message + warning)) return;
     setChanging(plan.id);
     setError(null);
     setNotice(null);
@@ -149,6 +155,12 @@ export default function MembershipPage() {
                 </div>
                 {status && <Badge label={status.label} tone={status.tone} />}
               </div>
+              {data.subscription && data.plan && data.subscription.plan.id !== data.plan.id && (
+                <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs text-amber-700">
+                  Tu suscripción al plan {data.subscription.plan.name} ha terminado: se aplican los
+                  límites de {data.plan.name}.
+                </p>
+              )}
 
               <div className="mt-4 grid grid-cols-2 gap-3 text-sm sm:grid-cols-4">
                 <Metric
@@ -344,6 +356,11 @@ export default function MembershipPage() {
                           <li>
                             {plan.userLimit ? `${plan.userLimit} usuarios` : 'Usuarios ilimitados'}
                           </li>
+                          {planHighlights(plan)
+                            .filter((item) => item.included)
+                            .map((item) => (
+                              <li key={item.label}>· {item.label}</li>
+                            ))}
                         </ul>
                         {custom && !current ? (
                           <Link

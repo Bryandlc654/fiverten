@@ -10,6 +10,7 @@ import { BillingService } from '../billing/billing.service';
 import { hashToken, randomToken } from '../common/tokens';
 import { MailService } from '../mail/mail.service';
 import { NotificationsService } from '../notifications/notifications.service';
+import { likeSafe } from '../common/search';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlatformSettingsService } from '../settings/settings.service';
 import { effectiveVerificationStatus } from '../verification/verification-status';
@@ -46,7 +47,6 @@ const PUBLISHED: Prisma.ReviewWhereInput = {
 export const CONFIRM_TTL_MS = 7 * 24 * 60 * 60 * 1000;
 const DUPLICATE_WINDOW_MS = 30 * 24 * 60 * 60 * 1000;
 const IP_WINDOW_MS = 24 * 60 * 60 * 1000;
-const MAX_REVIEWS_PER_IP = 3;
 const LINK_PATTERN = /(https?:\/\/|www\.)\S+/i;
 
 const INVALID_CONFIRMATION = 'El enlace de confirmación no es válido o ha caducado';
@@ -186,7 +186,11 @@ export class PublicReviewsService {
           });
           if (!approved) return [];
           return tx.verificationProject.findMany({
-            where: { organizationId: org.id, requestId: approved.id },
+            where: {
+              organizationId: org.id,
+              requestId: approved.id,
+              publicVisibility: 'public',
+            },
             select: { id: true, name: true },
             orderBy: { createdAt: 'asc' },
           });
@@ -230,8 +234,8 @@ export class PublicReviewsService {
       ...(search
         ? {
             OR: [
-              { tradeName: { contains: search, mode: 'insensitive' } },
-              { description: { contains: search, mode: 'insensitive' } },
+              { tradeName: { contains: likeSafe(search), mode: 'insensitive' } },
+              { description: { contains: likeSafe(search), mode: 'insensitive' } },
             ],
           }
         : {}),
@@ -258,10 +262,14 @@ export class PublicReviewsService {
     }
 
     return this.prisma.withContext({ isPlatformAdmin: true }, async (tx) => {
-      const [total, rows] = await Promise.all([
+      const rankedIds =
+        query.sort === 'rating'
+          ? (await this.rankByRating(tx, where)).slice((page - 1) * pageSize, page * pageSize)
+          : null;
+      const [total, found] = await Promise.all([
         tx.organization.count({ where }),
         tx.organization.findMany({
-          where,
+          where: rankedIds ? { id: { in: rankedIds } } : where,
           include: {
             sector: { select: { slug: true, name: true } },
             country: { select: { iso2: true, name: true } },
@@ -275,16 +283,14 @@ export class PublicReviewsService {
               },
             },
           },
-          orderBy:
-            query.sort === 'recent'
-              ? { createdAt: 'desc' }
-              : query.sort === 'rating'
-                ? { reviews: { _count: 'desc' } }
-                : { tradeName: 'asc' },
-          skip: (page - 1) * pageSize,
+          orderBy: query.sort === 'recent' ? { createdAt: 'desc' } : { tradeName: 'asc' },
+          skip: rankedIds ? 0 : (page - 1) * pageSize,
           take: pageSize,
         }),
       ]);
+      const rows = rankedIds
+        ? found.sort((a, b) => rankedIds.indexOf(a.id) - rankedIds.indexOf(b.id))
+        : found;
 
       const ids = rows.map((row) => row.id);
       const grouped = ids.length
@@ -483,6 +489,7 @@ export class PublicReviewsService {
                 id: dto.projectId,
                 organizationId: org.id,
                 requestId: approved.id,
+                publicVisibility: 'public',
               },
               select: { id: true },
             })
@@ -519,12 +526,6 @@ export class PublicReviewsService {
         await tx.review.update({
           where: { id: created.id },
           data: { verificationStatus: 'confirmed' },
-        });
-      }
-      if (projectId) {
-        await tx.verificationProject.update({
-          where: { id: projectId },
-          data: { clientStatus: 'confirmed' },
         });
       }
       await recordConsent(tx, {
@@ -605,6 +606,13 @@ export class PublicReviewsService {
         },
       });
       await this.requests.completeForReview(tx, review.id);
+      if (review.projectId) {
+        // Solo ahora hay un cliente real detrás; no se rebaja uno ya verificado.
+        await tx.verificationProject.updateMany({
+          where: { id: review.projectId, clientStatus: 'identified' },
+          data: { clientStatus: 'confirmed' },
+        });
+      }
       const caseId = lowRating ? await this.cases.openForReview(tx, review) : null;
 
       return {
@@ -642,6 +650,38 @@ export class PublicReviewsService {
   // ---------------------------------------------------------------------------
   // Internos
   // ---------------------------------------------------------------------------
+  /** Ids ordenados por nota media; a igual nota, primero la que tiene más reseñas. */
+  private async rankByRating(
+    tx: Prisma.TransactionClient,
+    where: Prisma.OrganizationWhereInput,
+  ): Promise<string[]> {
+    const [organizations, groups] = await Promise.all([
+      tx.organization.findMany({ where, select: { id: true }, orderBy: { tradeName: 'asc' } }),
+      tx.review.groupBy({
+        by: ['organizationId'],
+        where: {
+          organization: where,
+          ...PUBLISHED,
+          verificationStatus: { in: ['identified', 'confirmed', 'verified'] },
+        },
+        _avg: { rating: true },
+        _count: { _all: true },
+      }),
+    ]);
+    const score = new Map(
+      groups.map((row) => [
+        row.organizationId,
+        // Misma nota redondeada que ve el visitante.
+        { average: Math.round((row._avg.rating ?? 0) * 10), total: row._count._all },
+      ]),
+    );
+    const none = { average: 0, total: 0 };
+    return organizations
+      .map(({ id }) => ({ id, ...(score.get(id) ?? none) }))
+      .sort((a, b) => b.average - a.average || b.total - a.total)
+      .map(({ id }) => id);
+  }
+
   private async antifraudFlags(
     tx: Prisma.TransactionClient,
     review: {
@@ -654,6 +694,7 @@ export class PublicReviewsService {
   ): Promise<string[]> {
     const flags: string[] = [];
     if (review.ipAddress) {
+      const maxPerIp = await this.settings.maxReviewsPerIpDay();
       const sameIp = await tx.review.count({
         where: {
           organizationId: review.organizationId,
@@ -662,7 +703,7 @@ export class PublicReviewsService {
           createdAt: { gt: new Date(Date.now() - IP_WINDOW_MS) },
         },
       });
-      if (sameIp >= MAX_REVIEWS_PER_IP) {
+      if (sameIp >= maxPerIp) {
         flags.push('ip_burst');
       }
     }
@@ -681,6 +722,7 @@ export class PublicReviewsService {
           sector: { select: { slug: true, name: true } },
           country: { select: { iso2: true, name: true } },
           locations: {
+            where: { isPublic: true },
             orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
             select: {
               id: true,

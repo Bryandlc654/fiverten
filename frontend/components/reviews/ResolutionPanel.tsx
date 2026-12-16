@@ -8,6 +8,8 @@ import {
   type ResolutionStatus,
   type TenantReview,
 } from '../../lib/api';
+import { usePlan } from '../../lib/plan-features';
+import PlanNotice from '../PlanNotice';
 import { Alert, Badge, LoadingRow, inputClass } from '../ui';
 
 type ResolutionSummary = TenantReview['resolution'];
@@ -43,6 +45,7 @@ export default function ResolutionPanel({
   const [draft, setDraft] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const { plan, has } = usePlan();
 
   useEffect(() => {
     let active = true;
@@ -166,7 +169,11 @@ export default function ResolutionPanel({
         </ol>
       )}
 
-      {(isActive || canStartNew) && (
+      {!isActive && canStartNew && !has('resolutions') && (
+        <PlanNotice plan={plan?.name} feature="la resolución de incidencias" />
+      )}
+
+      {(isActive || (canStartNew && has('resolutions'))) && (
         <form onSubmit={submit} className="space-y-2">
           <label className="block">
             <span className="mb-1 block text-xs font-semibold text-slate-600">

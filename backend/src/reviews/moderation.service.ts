@@ -1,6 +1,7 @@
 import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { NotificationsService } from '../notifications/notifications.service';
+import { likeSafe } from '../common/search';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   ModerateReviewDto,
@@ -150,10 +151,10 @@ export class ModerationService {
     const search = query.search?.trim();
     if (search) {
       where.OR = [
-        { body: { contains: search, mode: 'insensitive' } },
-        { reviewerName: { contains: search, mode: 'insensitive' } },
-        { reviewerEmail: { contains: search, mode: 'insensitive' } },
-        { organization: { tradeName: { contains: search, mode: 'insensitive' } } },
+        { body: { contains: likeSafe(search), mode: 'insensitive' } },
+        { reviewerName: { contains: likeSafe(search), mode: 'insensitive' } },
+        { reviewerEmail: { contains: likeSafe(search), mode: 'insensitive' } },
+        { organization: { tradeName: { contains: likeSafe(search), mode: 'insensitive' } } },
       ];
     }
 

@@ -5,6 +5,7 @@ import { decryptFile, secureFile } from '../common/file-security';
 import { safeFilename } from '../reviews/case-files';
 import { MailService } from '../mail/mail.service';
 import { recordConsent } from '../privacy/consent';
+import { likeSafe } from '../common/search';
 import { PrismaService } from '../prisma/prisma.service';
 import { PlatformSettingsService } from '../settings/settings.service';
 import {
@@ -790,6 +791,7 @@ export class VerificationService {
           sector: { select: { slug: true, name: true } },
           country: { select: { iso2: true, name: true } },
           locations: {
+            where: { isPublic: true },
             orderBy: [{ isPrimary: 'desc' }, { createdAt: 'asc' }],
             select: {
               id: true,
@@ -991,9 +993,9 @@ export class VerificationService {
         ? {
             organization: {
               OR: [
-                { tradeName: { contains: search, mode: 'insensitive' } },
-                { slug: { contains: search, mode: 'insensitive' } },
-                { email: { contains: search, mode: 'insensitive' } },
+                { tradeName: { contains: likeSafe(search), mode: 'insensitive' } },
+                { slug: { contains: likeSafe(search), mode: 'insensitive' } },
+                { email: { contains: likeSafe(search), mode: 'insensitive' } },
               ],
             },
           }
@@ -1331,9 +1333,9 @@ export class VerificationService {
       ...(search
         ? {
             OR: [
-              { name: { contains: search, mode: 'insensitive' } },
-              { issuer: { contains: search, mode: 'insensitive' } },
-              { organization: { tradeName: { contains: search, mode: 'insensitive' } } },
+              { name: { contains: likeSafe(search), mode: 'insensitive' } },
+              { issuer: { contains: likeSafe(search), mode: 'insensitive' } },
+              { organization: { tradeName: { contains: likeSafe(search), mode: 'insensitive' } } },
             ],
           }
         : {}),
@@ -1413,9 +1415,9 @@ export class VerificationService {
       ...(search
         ? {
             OR: [
-              { companyName: { contains: search, mode: 'insensitive' } },
-              { contactName: { contains: search, mode: 'insensitive' } },
-              { email: { contains: search, mode: 'insensitive' } },
+              { companyName: { contains: likeSafe(search), mode: 'insensitive' } },
+              { contactName: { contains: likeSafe(search), mode: 'insensitive' } },
+              { email: { contains: likeSafe(search), mode: 'insensitive' } },
             ],
           }
         : {}),

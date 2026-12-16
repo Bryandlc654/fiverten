@@ -228,15 +228,19 @@ export class PaypalCheckoutService {
         include: { plan: true },
       });
       for (const subscription of due) {
-        if (!isPaidPlan(subscription.plan)) continue;
-        // Solo las suscripciones de autoservicio (último pago por PayPal). Las
-        // gestionadas a mano por el equipo FIVERTEN no se tocan.
-        const lastPaid = await tx.payment.findFirst({
-          where: { organizationId: subscription.organizationId, status: 'paid' },
-          orderBy: { paidAt: 'desc' },
-          select: { method: true },
-        });
-        if (lastPaid?.method !== 'paypal') continue;
+        if (subscription.planId === free?.id) continue;
+        // Una cancelación al final del periodo se cumple siempre. Sin ella, solo
+        // vencen las de autoservicio (último pago por PayPal): las gestionadas a
+        // mano por el equipo FIVERTEN no se tocan.
+        if (!subscription.cancelAtPeriodEnd) {
+          if (!isPaidPlan(subscription.plan)) continue;
+          const lastPaid = await tx.payment.findFirst({
+            where: { organizationId: subscription.organizationId, status: 'paid' },
+            orderBy: { paidAt: 'desc' },
+            select: { method: true },
+          });
+          if (lastPaid?.method !== 'paypal') continue;
+        }
 
         const graceEnded =
           subscription.cancelAtPeriodEnd ||

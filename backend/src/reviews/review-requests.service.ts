@@ -3,6 +3,7 @@ import { ConfigService } from '@nestjs/config';
 import { Prisma } from '@prisma/client';
 import { hashToken, randomToken } from '../common/tokens';
 import { MailService } from '../mail/mail.service';
+import { BillingService } from '../billing/billing.service';
 import { PrismaService } from '../prisma/prisma.service';
 import { CreateCampaignDto, CreateReviewRequestDto } from './dto/review-request.dto';
 
@@ -24,6 +25,7 @@ export class ReviewRequestsService {
     private readonly prisma: PrismaService,
     private readonly config: ConfigService,
     private readonly mail: MailService,
+    private readonly billing: BillingService,
   ) {}
 
   async create(orgId: string, userId: string, dto: CreateReviewRequestDto) {
@@ -124,12 +126,13 @@ export class ReviewRequestsService {
   // Campañas
   // ---------------------------------------------------------------------------
   async createCampaign(orgId: string, userId: string, dto: CreateCampaignDto) {
-    const organization = await this.prisma.withContext({ orgId }, (tx) =>
-      tx.organization.findFirst({
+    const organization = await this.prisma.withContext({ orgId }, async (tx) => {
+      await this.billing.assertFeature(tx, orgId, 'campaigns');
+      return tx.organization.findFirst({
         where: { id: orgId, deletedAt: null },
         select: { tradeName: true, slug: true },
-      }),
-    );
+      });
+    });
     if (!organization) throw new NotFoundException('Empresa no encontrada');
 
     const seen = new Set<string>();

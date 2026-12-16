@@ -4,7 +4,15 @@ import {
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
-import { Prisma } from '@prisma/client';
+import { Prisma, type Plan } from '@prisma/client';
+import { likeSafe } from '../common/search';
+import {
+  ANALYTICS_LEVELS,
+  PLAN_FEATURES,
+  planAnalyticsLevel,
+  planHasFeature,
+  type PlanFeature,
+} from './plan-features';
 import { PrismaService } from '../prisma/prisma.service';
 import {
   CancelSubscriptionDto,
@@ -64,6 +72,17 @@ export function isPaidPlan(plan: {
 
 /** Único plan que una empresa puede activar por su cuenta sin pagar. */
 export const FREE_PLAN_CODE = 'free';
+
+function planFeatureError(plan: Plan | null, label: string): ForbiddenException {
+  return new ForbiddenException({
+    statusCode: 403,
+    code: 'PLAN_FEATURE_REQUIRED',
+    message: `El plan ${plan?.name ?? 'actual'} no incluye ${label}. Mejora el plan para usarlo.`,
+  });
+}
+
+/** Estados en los que la suscripción ya no da derecho a su plan. */
+const ENDED_STATUSES = ['cancelled', 'expired'];
 
 export function addMonths(date: Date, months: number): Date {
   const next = new Date(date);
@@ -150,9 +169,9 @@ export class BillingService {
         ? {
             organization: {
               OR: [
-                { tradeName: { contains: search, mode: 'insensitive' } },
-                { email: { contains: search, mode: 'insensitive' } },
-                { slug: { contains: search, mode: 'insensitive' } },
+                { tradeName: { contains: likeSafe(search), mode: 'insensitive' } },
+                { email: { contains: likeSafe(search), mode: 'insensitive' } },
+                { slug: { contains: likeSafe(search), mode: 'insensitive' } },
               ],
             },
           }
@@ -460,7 +479,7 @@ export class BillingService {
           organization: { select: { id: true, tradeName: true, slug: true, email: true } },
         },
       });
-      const plan = subscription?.plan ?? (await tx.plan.findFirst({ where: { code: 'free' } }));
+      const plan = await this.effectivePlan(tx, subscription);
       const window = this.reviewWindow(subscription);
       const [members, pendingInvitations, reviews] = await Promise.all([
         tx.organizationMembership.count({ where: { organizationId: orgId, isActive: true } }),
@@ -472,13 +491,7 @@ export class BillingService {
             expiresAt: { gt: new Date() },
           },
         }),
-        tx.review.count({
-          where: {
-            organizationId: orgId,
-            deletedAt: null,
-            createdAt: { gte: window.from, lte: window.to },
-          },
-        }),
+        this.countReviews(tx, orgId, window),
       ]);
       return {
         subscription: subscription ? this.subscriptionView(subscription) : null,
@@ -527,7 +540,9 @@ export class BillingService {
       }
 
       const now = new Date();
-      await this.assertPlanFitsUsage(tx, orgId, plan, subscription, now);
+      // Free empieza un periodo mensual nuevo: el uso se mide en los últimos 30
+      // días, no en el periodo (quizá anual) del plan que se deja.
+      await this.assertPlanFitsUsage(tx, orgId, plan, null, now);
 
       const updated = subscription
         ? await tx.subscription.update({
@@ -535,6 +550,9 @@ export class BillingService {
             data: {
               planId: plan.id,
               status: 'active',
+              billingCycle: 'monthly',
+              currentPeriodStart: now,
+              currentPeriodEnd: addMonths(now, 1),
               cancelledAt: null,
               cancelAtPeriodEnd: false,
             },
@@ -629,13 +647,7 @@ export class BillingService {
 
     if (plan.reviewLimit !== null) {
       const window = this.reviewWindow(subscription, now);
-      const reviewCount = await tx.review.count({
-        where: {
-          organizationId: orgId,
-          deletedAt: null,
-          createdAt: { gte: window.from, lte: window.to },
-        },
-      });
+      const reviewCount = await this.countReviews(tx, orgId, window);
       if (reviewCount > plan.reviewLimit) {
         throw new BadRequestException(
           `El plan ${plan.name} permite ${plan.reviewLimit} reseñas en el periodo y ya tienes ${reviewCount}.`,
@@ -670,21 +682,13 @@ export class BillingService {
       where: { organizationId: orgId },
       include: { plan: true },
     });
-    const plan = subscription?.plan ?? (await tx.plan.findFirst({ where: { code: 'free' } }));
+    const plan = await this.effectivePlan(tx, subscription);
     if (!plan?.reviewLimit) return;
 
     // Los planes gratuitos no renuevan su periodo automáticamente. Si el
     // periodo guardado ya venció, usamos una ventana móvil de 30 días para que
     // el límite siga aplicándose (antes dejaba de contar reseñas nuevas).
-    const { from, to } = this.reviewWindow(subscription);
-
-    const used = await tx.review.count({
-      where: {
-        organizationId: orgId,
-        deletedAt: null,
-        createdAt: { gte: from, lte: to },
-      },
-    });
+    const used = await this.countReviews(tx, orgId, this.reviewWindow(subscription));
     if (used >= plan.reviewLimit) {
       throw new ForbiddenException(
         `El plan ${plan.name} ha alcanzado su límite de ${plan.reviewLimit} reseñas en este periodo.`,
@@ -785,7 +789,64 @@ export class BillingService {
       where: { organizationId: orgId },
       include: { plan: true },
     });
-    return subscription?.plan ?? (await tx.plan.findFirst({ where: { code: 'free' } }));
+    return this.effectivePlan(tx, subscription);
+  }
+
+  async hasFeature(tx: Prisma.TransactionClient, orgId: string, feature: PlanFeature) {
+    return planHasFeature(await this.planFor(tx, orgId), feature);
+  }
+
+  /** Sin plan no hay soporte prioritario: es un extra, no un límite. */
+  async hasPrioritySupport(tx: Prisma.TransactionClient, orgId: string): Promise<boolean> {
+    const plan = await this.planFor(tx, orgId);
+    return plan !== null && planHasFeature(plan, 'prioritySupport');
+  }
+
+  async assertFeature(tx: Prisma.TransactionClient, orgId: string, feature: PlanFeature) {
+    const plan = await this.planFor(tx, orgId);
+    if (!planHasFeature(plan, feature)) {
+      throw planFeatureError(plan, PLAN_FEATURES[feature]);
+    }
+  }
+
+  /** Comprueba el periodo pedido y dice si el plan incluye las fuentes de tráfico. */
+  async assertAnalytics(tx: Prisma.TransactionClient, orgId: string, days: number) {
+    const plan = await this.planFor(tx, orgId);
+    const level = ANALYTICS_LEVELS[planAnalyticsLevel(plan)];
+    if (days > level.maxDays) {
+      throw planFeatureError(plan, `la analítica de más de ${level.maxDays} días`);
+    }
+    return level;
+  }
+
+  /** Plan cuyos límites se aplican: Free si no hay suscripción o ya ha terminado. */
+  private async effectivePlan(
+    tx: Prisma.TransactionClient,
+    subscription: { status: string; plan: Plan } | null,
+  ): Promise<Plan | null> {
+    if (subscription && !ENDED_STATUSES.includes(subscription.status)) {
+      return subscription.plan;
+    }
+    return tx.plan.findFirst({ where: { code: FREE_PLAN_CODE } });
+  }
+
+  /**
+   * Reseñas que consumen cupo: solo las confirmadas por su autor. Si contaran
+   * las demás, cualquiera podría agotar el plan de una empresa con correos falsos.
+   */
+  private countReviews(
+    tx: Prisma.TransactionClient,
+    orgId: string,
+    window: { from: Date; to: Date },
+  ): Promise<number> {
+    return tx.review.count({
+      where: {
+        organizationId: orgId,
+        deletedAt: null,
+        emailConfirmedAt: { not: null },
+        createdAt: { gte: window.from, lte: window.to },
+      },
+    });
   }
 
   subscriptionView(

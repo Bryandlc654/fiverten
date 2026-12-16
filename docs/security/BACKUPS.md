@@ -33,15 +33,16 @@ No se considera válido un backup que no haya sido restaurado al menos una vez.
 | Dato | Retención | Observación |
 |---|---|---|
 | Backups de base de datos | 35 días en S3, 7 en el servidor | `backup.sh` y regla de ciclo de vida del bucket |
-| `auth_attempts` | 90 días | Script `db:retention` |
-| Tokens caducados | Hasta caducidad + limpieza diaria | Script `db:retention` |
-| Reseñas sin confirmar | 7 días | Script `db:retention` |
-| Invitaciones caducadas | Hasta caducidad + limpieza diaria | Script `db:retention` |
+| `auth_attempts` | 90 días | `db:retention`, cada día |
+| Tokens caducados | Hasta caducidad + limpieza diaria | `db:retention`, cada día |
+| Reseñas sin confirmar | 7 días | `db:retention`, cada día |
+| Invitaciones caducadas | Hasta caducidad + limpieza diaria | `db:retention`, cada día |
 | Evidencias y verificaciones | Según obligación legal/contractual | No borrar sin revisión legal |
 | Eventos de auditoría | Append-only | No se eliminan desde la aplicación |
 
-> `db:retention` no está programado en el servidor (comprobado el 16/12/2026). Hasta que
-> se añada al cron, hay que ejecutarlo a mano: `docker compose exec api npm run db:retention`.
+> `backup.sh` lanza `db:retention` cada día al terminar la copia, y solo si ha ido bien. Usa
+> el rol propietario, porque el de la API no puede borrar `auth_attempts`. Para lanzarla a
+> mano: `docker compose exec api npm run db:retention`.
 
 ## Responsable
 

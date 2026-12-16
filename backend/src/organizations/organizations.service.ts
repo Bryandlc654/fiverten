@@ -6,6 +6,7 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
+import { BillingService } from '../billing/billing.service';
 import { slugify } from '../common/ids';
 import * as ROLES from '../common/roles';
 import { ensureSystemRole } from '../common/system-roles';
@@ -31,7 +32,10 @@ import { emptyToNull } from '../common/url-rules';
  */
 @Injectable()
 export class OrganizationsService {
-  constructor(private readonly prisma: PrismaService) {}
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly billing: BillingService,
+  ) {}
 
   async getMine(orgId: string) {
     return this.prisma.withContext({ orgId }, async (tx) => {
@@ -257,6 +261,9 @@ export class OrganizationsService {
         if (!dto.isActive && membership.userId === actorId) {
           throw new BadRequestException('No puedes desactivar tu propia cuenta');
         }
+        if (dto.isActive && !membership.isActive) {
+          await this.billing.assertCanAddUser(tx, orgId);
+        }
         data.isActive = dto.isActive;
       }
 
@@ -268,6 +275,7 @@ export class OrganizationsService {
         const roleRow = await ensureSystemRole(tx, orgId, dto.role);
         data.role = { connect: { id: roleRow.id } };
       }
+      await assertOwnerRemains(tx, orgId, membership, dto);
 
       const updated = await tx.organizationMembership.update({
         where: { id: membershipId },
@@ -326,6 +334,35 @@ export async function getActor(
   }
   const role = membershipRole(actor);
   return { rank: ROLES.roleRank(role), isOwner: actor.isOwner, role };
+}
+
+/**
+ * Impide que un cambio de rol o una desactivación deje a la empresa sin ningún
+ * propietario activo con rol de administrador.
+ */
+export async function assertOwnerRemains(
+  tx: Prisma.TransactionClient,
+  orgId: string,
+  membership: { id: string; isOwner: boolean },
+  change: UpdateMemberDto,
+): Promise<void> {
+  const losesControl =
+    change.isActive === false || (change.role !== undefined && change.role !== 'admin');
+  if (!membership.isOwner || !losesControl) return;
+  const others = await tx.organizationMembership.count({
+    where: {
+      organizationId: orgId,
+      id: { not: membership.id },
+      isOwner: true,
+      isActive: true,
+      role: { baseRole: { in: ['admin', 'owner'] } },
+    },
+  });
+  if (others === 0) {
+    throw new BadRequestException(
+      'La empresa debe tener al menos un propietario con rol de administrador',
+    );
+  }
 }
 
 /** Violación de unicidad de Prisma sobre la columna slug. */

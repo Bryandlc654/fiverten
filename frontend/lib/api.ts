@@ -21,6 +21,8 @@ export interface Organization {
   tradeName: string;
   slug: string;
   status: string;
+  /** Dada de baja por FIVERTEN: solo puede usar facturación y soporte. */
+  isSuspended?: boolean;
   verificationStatus: string;
 }
 
@@ -704,12 +706,13 @@ export interface OrganizationAnalytics {
     downloads: number;
     conversions: number;
   }[];
+  /** null: el plan no incluye las fuentes de tráfico. */
   sources: {
     source: string;
     visits: number;
     clicks: number;
     downloads: number;
-  }[];
+  }[] | null;
 }
 
 export type PublicAnalyticsEvent =
