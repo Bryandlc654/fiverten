@@ -5,14 +5,14 @@
 - **Proveedor**: PostgreSQL 16 en Docker dentro del servidor Lightsail `fiverten-server` (eu-west-3). Ver `deploy/aws/README.md`.
 - **Backups automáticos**: `deploy/aws/backup.sh` hace un `pg_dump` diario a las 03:15 (cron del servidor). Se guarda 7 días en el servidor (`/opt/fiverten/backups`) y 35 días en el bucket S3 privado de copias (stack `fiverten`, salida `BackupBucketName`). No hay PITR: el punto de restauración más reciente es la última copia diaria.
 - **Cifrado**: S3 cifra las copias en reposo y el bucket solo acepta TLS. El servidor accede con el usuario IAM `BackupUser`, limitado a ese bucket.
-- **Claves de la aplicación**: `FILE_ENCRYPTION_KEY` y `MFA_ENCRYPTION_KEY` viven solo en `/opt/fiverten/api.env`, no en las copias. Guárdalas también en un gestor de contraseñas: sin ellas, los documentos cifrados y los 2FA de una copia restaurada no se pueden leer.
+- **Claves de la aplicación**: `FILE_ENCRYPTION_KEY` y `MFA_ENCRYPTION_KEY` viven solo en `/opt/fiverten/api.env`, no en las copias. Guárdalas también en un gestor de contraseñas: sin ellas, los documentos cifrados, los 2FA y el Secret de PayPal de una copia restaurada no se pueden leer.
 - **Acceso**: solo el propietario de la base de datos y el responsable de operaciones.
 - **Frecuencia mínima aceptada**: 1 backup diario; para lanzamientos con migraciones, backup manual previo.
 
 ## Procedimiento previo a migraciones
 
 1. Hacer una copia manual en el servidor (`/opt/fiverten/backup.sh`) y comprobar que llegó a S3.
-2. Registrar la versión de migraciones (`GET /api/health`, campo `migrations`).
+2. Registrar las migraciones aplicadas (`docker compose exec api npx prisma migrate status`).
 3. Desplegar la nueva imagen de la API: aplica `prisma migrate deploy` al arrancar. Si la migración añade tablas, ejecutar `docker compose exec api npm run db:rls`.
 4. Verificar `/api/health` y un login/consulta crítica.
 
@@ -39,6 +39,9 @@ No se considera válido un backup que no haya sido restaurado al menos una vez.
 | Invitaciones caducadas | Hasta caducidad + limpieza diaria | Script `db:retention` |
 | Evidencias y verificaciones | Según obligación legal/contractual | No borrar sin revisión legal |
 | Eventos de auditoría | Append-only | No se eliminan desde la aplicación |
+
+> `db:retention` no está programado en el servidor (comprobado el 16/12/2026). Hasta que
+> se añada al cron, hay que ejecutarlo a mano: `docker compose exec api npm run db:retention`.
 
 ## Responsable
 
