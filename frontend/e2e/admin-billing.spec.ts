@@ -18,9 +18,8 @@ test.describe('Membresías del super admin', () => {
       headers,
       params: { search: organization.companyName },
     });
-    const organizationId = (
-      (await organizations.json()) as { items: { id: string }[] }
-    ).items[0].id;
+    const organizationId = ((await organizations.json()) as { items: { id: string }[] }).items[0]
+      .id;
 
     await loginInBrowser(page, organization);
 
@@ -56,8 +55,6 @@ test.describe('Membresías del super admin', () => {
 
     await page.getByLabel(/Importe/).fill('19');
     await page.getByRole('button', { name: 'Registrar pago' }).click();
-    await expect(
-      page.locator('li').filter({ hasText: '19 EUR' }).first(),
-    ).toBeVisible();
+    await expect(page.locator('li').filter({ hasText: '19 EUR' }).first()).toBeVisible();
   });
 });
