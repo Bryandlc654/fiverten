@@ -62,6 +62,9 @@ export function isPaidPlan(plan: {
   return number(plan.priceMonthly) > 0 || number(plan.priceYearly) > 0;
 }
 
+/** Único plan que una empresa puede activar por su cuenta sin pagar. */
+export const FREE_PLAN_CODE = 'free';
+
 export function addMonths(date: Date, months: number): Date {
   const next = new Date(date);
   next.setUTCMonth(next.getUTCMonth() + months);
@@ -513,6 +516,13 @@ export class BillingService {
       if (isPaidPlan(plan)) {
         throw new BadRequestException(
           `El plan ${plan.name} es de pago: contrátalo con el botón "Pagar con PayPal".`,
+        );
+      }
+      // Precio 0 no significa gratis: un plan a medida (p. ej. Enterprise) solo
+      // lo asigna el super admin.
+      if (plan.code !== FREE_PLAN_CODE) {
+        throw new BadRequestException(
+          `El plan ${plan.name} se contrata a medida: contacta con FIVERTEN para activarlo.`,
         );
       }
 

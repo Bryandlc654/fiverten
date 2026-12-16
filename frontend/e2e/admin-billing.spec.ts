@@ -51,7 +51,7 @@ test.describe('Membresías del super admin', () => {
     await page.goto(`/admin/organizations/${organizationId}`);
     await expect(page.getByRole('heading', { name: /Suscripción y pagos/i })).toBeVisible();
     await page.getByLabel('Plan').selectOption(planId as string);
-    await page.getByRole('button', { name: 'Crear suscripción' }).click();
+    await page.getByRole('button', { name: /^(Crear|Actualizar) suscripción$/ }).click();
     await expect(page.getByRole('button', { name: 'Actualizar suscripción' })).toBeVisible();
 
     await page.getByLabel(/Importe/).fill('19');

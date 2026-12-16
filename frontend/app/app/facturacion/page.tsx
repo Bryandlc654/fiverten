@@ -1,11 +1,13 @@
 'use client';
 
+import Link from 'next/link';
 import { useEffect, useState } from 'react';
 import DashboardShell from '../../../components/DashboardShell';
 import { Alert, Badge } from '../../../components/ui';
 import {
   ApiError,
   api,
+  isCustomPlan,
   type AdminPayment,
   type AdminPlan,
   type BillingCycle,
@@ -93,9 +95,12 @@ export default function MembershipPage() {
   async function changePlan(plan: AdminPlan) {
     const losesPaidTime =
       isPaid(data?.plan) && data?.subscription?.status === 'active' && !isPaid(plan);
+    const leavesCustom = Boolean(data?.plan && isCustomPlan(data.plan));
     const message = losesPaidTime
       ? `¿Cambiar al plan ${plan.name}? Perderás el tiempo restante del plan de pago actual.`
-      : `¿Cambiar al plan ${plan.name}?`;
+      : leavesCustom
+        ? `¿Cambiar al plan ${plan.name}? Para volver a ${data?.plan?.name} tendrás que contactar con FIVERTEN.`
+        : `¿Cambiar al plan ${plan.name}?`;
     if (!window.confirm(message)) return;
     setChanging(plan.id);
     setError(null);
@@ -268,6 +273,7 @@ export default function MembershipPage() {
                   {plans.map((plan) => {
                     const current = data.plan?.id === plan.id;
                     const paid = isPaid(plan);
+                    const custom = isCustomPlan(plan);
                     const price = cycle === 'yearly' ? plan.priceYearly : plan.priceMonthly;
                     const cycleAvailable = !paid || price > 0;
                     // Un plan de pago se puede volver a pagar (renovar) aunque sea el actual.
@@ -313,7 +319,13 @@ export default function MembershipPage() {
                           )}
                         </div>
                         <p className="mt-1 text-2xl font-bold text-slate-900">
-                          {price > 0 ? money(price, plan.currency) : paid ? '—' : 'Gratis'}
+                          {price > 0
+                            ? money(price, plan.currency)
+                            : custom
+                              ? 'A medida'
+                              : paid
+                                ? '—'
+                                : 'Gratis'}
                           {price > 0 && (
                             <span className="text-xs font-medium text-slate-500">
                               {cycle === 'yearly' ? '/año' : '/mes'}
@@ -333,20 +345,29 @@ export default function MembershipPage() {
                             {plan.userLimit ? `${plan.userLimit} usuarios` : 'Usuarios ilimitados'}
                           </li>
                         </ul>
-                        <button
-                          type="button"
-                          onClick={() => void (paid ? payWithPaypal(plan) : changePlan(plan))}
-                          disabled={disabled}
-                          className={`mt-4 w-full rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-60 ${
-                            current && !renewable
-                              ? 'border border-blue-200 bg-white text-blue-700'
-                              : paid
-                                ? 'bg-[#ffc439] text-slate-900 hover:bg-[#f2ba36]'
-                                : 'bg-blue-600 text-white hover:bg-blue-700'
-                          }`}
-                        >
-                          {label}
-                        </button>
+                        {custom && !current ? (
+                          <Link
+                            href="/app/soporte"
+                            className="mt-4 w-full rounded-lg border border-slate-200 px-3 py-2 text-center text-xs font-semibold text-slate-700 transition hover:bg-slate-50"
+                          >
+                            Contactar con FIVERTEN
+                          </Link>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={() => void (paid ? payWithPaypal(plan) : changePlan(plan))}
+                            disabled={disabled}
+                            className={`mt-4 w-full rounded-lg px-3 py-2 text-xs font-semibold transition disabled:opacity-60 ${
+                              current && !renewable
+                                ? 'border border-blue-200 bg-white text-blue-700'
+                                : paid
+                                  ? 'bg-[#ffc439] text-slate-900 hover:bg-[#f2ba36]'
+                                  : 'bg-blue-600 text-white hover:bg-blue-700'
+                            }`}
+                          >
+                            {label}
+                          </button>
+                        )}
                       </article>
                     );
                   })}

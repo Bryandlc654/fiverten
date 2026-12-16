@@ -797,6 +797,11 @@ export interface AdminPlan {
   updatedAt: string;
 }
 
+/** Sin precio y distinto de Free (p. ej. Enterprise): solo lo asigna FIVERTEN. */
+export function isCustomPlan(plan: AdminPlan): boolean {
+  return plan.code !== 'free' && plan.priceMonthly <= 0 && plan.priceYearly <= 0;
+}
+
 export interface AdminSubscription {
   id: string;
   organizationId: string;

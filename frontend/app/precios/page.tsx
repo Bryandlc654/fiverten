@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react';
 import PublicShell from '../../components/public/PublicShell';
 import { Alert, Badge } from '../../components/ui';
-import { ApiError, api, type AdminPlan } from '../../lib/api';
+import { ApiError, api, isCustomPlan, type AdminPlan } from '../../lib/api';
 
 export default function PricingPage() {
   const [plans, setPlans] = useState<AdminPlan[] | null>(null);
@@ -51,7 +51,11 @@ export default function PricingPage() {
                   )}
                 </div>
                 <p className="mt-2 text-3xl font-bold text-slate-900">
-                  {plan.priceMonthly > 0 ? `${plan.priceMonthly} €` : 'Personalizado'}
+                  {plan.priceMonthly > 0
+                    ? `${plan.priceMonthly} €`
+                    : isCustomPlan(plan)
+                      ? 'A medida'
+                      : 'Gratis'}
                   {plan.priceMonthly > 0 && (
                     <span className="text-sm font-medium text-slate-500">/mes</span>
                   )}
